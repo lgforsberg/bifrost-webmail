@@ -1,0 +1,51 @@
+{{define "page-content"}}
+{{with .Content}}
+<div class="approvals-view">
+  <div class="page-header">
+    <h2>Pending Approvals</h2>
+    <p class="page-subtitle">Drafts marked for review before sending</p>
+  </div>
+
+  {{if not .Messages}}
+    <div class="empty-state">
+      <p>No messages pending approval.</p>
+    </div>
+  {{else}}
+    <div class="message-list">
+      {{range .Messages}}
+      <div class="message-row approval-row">
+        <div class="message-meta">
+          <span class="message-to">
+            To: {{if .To}}{{(index .To 0).Address}}{{else}}(no recipient){{end}}
+          </span>
+          <span class="message-date">{{formatDate .Date}}</span>
+        </div>
+        <div class="message-subject">
+          <a href="/message/{{$.Folder}}/{{.UID}}">{{if .Subject}}{{.Subject}}{{else}}(no subject){{end}}</a>
+        </div>
+        <div class="approval-actions">
+          <button class="btn btn-primary btn-sm"
+                  hx-post="/approvals/approve"
+                  hx-vals='{"uid": "{{.UID}}"}'
+                  hx-headers='{"X-CSRF-Token": "{{$.CSRFToken}}"}'
+                  hx-confirm="Send this message?">
+            Approve &amp; Send
+          </button>
+          <a href="/compose?draft_folder={{$.Folder}}&draft_uid={{.UID}}" class="btn btn-ghost btn-sm">
+            Edit
+          </a>
+          <button class="btn btn-ghost btn-sm btn-danger"
+                  hx-post="/approvals/reject"
+                  hx-vals='{"uid": "{{.UID}}", "folder": "{{$.Folder}}"}'
+                  hx-headers='{"X-CSRF-Token": "{{$.CSRFToken}}"}'
+                  hx-confirm="Reject and delete this draft?">
+            Reject
+          </button>
+        </div>
+      </div>
+      {{end}}
+    </div>
+  {{end}}
+</div>
+{{end}}
+{{end}}

@@ -1,0 +1,59 @@
+{{define "page-content"}}
+<div class="settings-view">
+  <div class="page-header">
+    <h2>Settings</h2>
+  </div>
+
+  <div class="settings-section">
+    <h3>Account</h3>
+    {{if $.Account}}
+    <div class="settings-row">
+      <span class="settings-label">Email</span>
+      <span class="settings-value">{{$.Account.Email}}</span>
+    </div>
+    <div class="settings-row">
+      <span class="settings-label">IMAP</span>
+      <span class="settings-value">{{$.Account.IMAPHost}}:{{$.Account.IMAPPort}}</span>
+    </div>
+    <div class="settings-row">
+      <span class="settings-label">SMTP</span>
+      <span class="settings-value">{{$.Account.SMTPHost}}:{{$.Account.SMTPPort}}</span>
+    </div>
+    {{if and $.Account.IsMailHost $.ProviderName}}
+    <div class="settings-row">
+      <span class="settings-label">Provider</span>
+      <span class="settings-value">{{$.ProviderName}}</span>
+    </div>
+    {{end}}
+    {{end}}
+  </div>
+
+  <div class="settings-section"
+       x-data="{ theme: document.documentElement.getAttribute('data-theme') || 'dark' }">
+    <h3>Appearance</h3>
+    <div class="settings-row">
+      <span class="settings-label">Theme</span>
+      <span class="settings-value">
+        <label class="theme-toggle" @click="theme = theme === 'dark' ? 'light' : 'dark'; document.documentElement.setAttribute('data-theme', theme); localStorage.setItem('webmail-theme', theme)">
+          <div class="theme-toggle-track">
+            <div class="theme-toggle-thumb"></div>
+          </div>
+          <span x-text="theme === 'dark' ? 'Dark' : 'Light'"></span>
+        </label>
+      </span>
+    </div>
+  </div>
+
+  <div class="settings-section">
+    <h3>Keyboard Shortcuts</h3>
+    <p class="settings-description">Press <kbd>?</kbd> anywhere to see all available keyboard shortcuts.</p>
+  </div>
+
+  {{range .ModuleNavs}}
+  <div class="settings-section">
+    <h3>{{.Label}}</h3>
+    <p class="settings-description">Configure via the <a href="{{.Path}}">{{.Label}}</a> panel.</p>
+  </div>
+  {{end}}
+</div>
+{{end}}

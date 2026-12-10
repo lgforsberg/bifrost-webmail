@@ -1,0 +1,6 @@
+/bin/
+/.data/
+/webmail
+*.db
+*.db-shm
+*.db-wal

@@ -1,0 +1,70 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{.Title}} — Bifrost</title>
+  <link rel="stylesheet" href="/static/css/open-props.min.css">
+  <link rel="stylesheet" href="/static/css/tokens.css">
+  <link rel="stylesheet" href="/static/css/base.css">
+  <link rel="stylesheet" href="/static/css/layout.css">
+  <link rel="stylesheet" href="/static/css/components.css">
+  <link rel="stylesheet" href="/static/css/editor.css">
+  <link rel="stylesheet" href="/static/css/polish.css">
+  <script src="/static/js/htmx.min.js"></script>
+  <script src="/static/js/tiptap-bundle.js"></script>
+  <script src="/static/js/editor.js"></script>
+  <script src="/static/js/shortcuts.js"></script>
+  <script>
+    (function() {
+      var saved = localStorage.getItem('webmail-theme');
+      if (saved) {
+        document.documentElement.setAttribute('data-theme', saved);
+      } else if (window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches) {
+        document.documentElement.setAttribute('data-theme', 'light');
+      }
+    })();
+  </script>
+  <link rel="icon" type="image/svg+xml" href="/static/img/bifrost_icon.svg">
+  <script defer src="/static/js/alpine.min.js"></script>
+  <script>
+    document.addEventListener('DOMContentLoaded', function() {
+      window.matchMedia('(prefers-color-scheme: light)').addEventListener('change', function(e) {
+        if (!localStorage.getItem('webmail-theme')) {
+          document.documentElement.setAttribute('data-theme', e.matches ? 'light' : 'dark');
+        }
+      });
+      document.body.addEventListener('htmx:configRequest', function(e) {
+        var csrf = document.querySelector('meta[name="csrf-token"]');
+        if (csrf) {
+          e.detail.headers['X-CSRF-Token'] = csrf.getAttribute('content');
+        }
+      });
+    });
+  </script>
+  {{if .CSRFToken}}<meta name="csrf-token" content="{{.CSRFToken}}">{{end}}
+</head>
+<body hx-ext="sse">
+  <a href="#main-content" class="skip-link">Skip to content</a>
+  {{if .Session}}
+  <div class="app-shell">
+    {{template "accountbar.html" .}}
+    <div class="app-main">
+      {{template "sidebar.html" .}}
+      <main class="content" id="main-content">
+        {{template "page-content" .}}
+      </main>
+    </div>
+  </div>
+  {{else}}
+  <main class="auth-layout">
+    {{template "page-content" .}}
+  </main>
+  {{end}}
+</body>
+</html>
+
+{{define "page-content"}}
+  {{/* Override in page templates */}}
+  <p>No content</p>
+{{end}}

@@ -1,0 +1,45 @@
+{{define "page-content"}}
+{{with .Content}}
+<div class="search-view">
+  <div class="search-header">
+    <form class="search-form" method="GET" action="/search">
+      <input type="text" name="q" value="{{.Query}}" placeholder="Search messages..."
+             class="search-input" autofocus>
+      <button type="submit" class="btn btn-ghost">Search</button>
+    </form>
+  </div>
+
+  {{if .Error}}
+    <div class="alert alert-error">{{.Error}}</div>
+  {{end}}
+
+  {{if .Query}}
+  <div class="message-list" id="search-results">
+    {{if not .Messages}}
+      <div class="empty-state">
+        <p class="empty-title">No results</p>
+        <p class="empty-desc">No messages match "{{.Query}}"</p>
+      </div>
+    {{else}}
+      {{range .Messages}}
+      <a href="/message/{{.Folder}}/{{.UID}}" class="message-row {{if .Unread}}unread{{end}}">
+        <div class="msg-indicator">
+          {{if .Unread}}<span class="unread-dot"></span>{{end}}
+        </div>
+        <div class="msg-content">
+          <div class="msg-top-line">
+            <span class="msg-from">{{.From}}</span>
+            <span class="msg-date">{{.Date}}</span>
+          </div>
+          <div class="msg-bottom-line">
+            <span class="msg-subject">{{if .Subject}}{{.Subject}}{{else}}<em>(no subject)</em>{{end}}</span>
+          </div>
+        </div>
+      </a>
+      {{end}}
+    {{end}}
+  </div>
+  {{end}}
+</div>
+{{end}}
+{{end}}

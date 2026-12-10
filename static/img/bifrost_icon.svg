@@ -1,0 +1,122 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg id="Layer_1" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" version="1.1" viewBox="0 0 645.5 644.9">
+  <!-- Generator: Adobe Illustrator 29.4.0, SVG Export Plug-In . SVG Version: 2.1.0 Build 152)  -->
+  <defs>
+    <style>
+      .st0, .st1, .st2, .st3, .st4, .st5, .st6 {
+        fill: none;
+      }
+
+      .st7 {
+        fill: #06101d;
+        fill-opacity: .3;
+      }
+
+      .st8 {
+        fill: #a8b6c8;
+        fill-opacity: 0;
+      }
+
+      .st9 {
+        fill: url(#radial-gradient);
+      }
+
+      .st1 {
+        stroke: #33455f;
+        stroke-opacity: .3;
+        stroke-width: 3px;
+      }
+
+      .st10 {
+        fill: url(#linear-gradient);
+      }
+
+      .st2 {
+        stroke: #fff;
+        stroke-opacity: 0;
+        stroke-width: 2.5px;
+      }
+
+      .st2, .st3, .st4, .st5 {
+        stroke-linecap: round;
+      }
+
+      .st3 {
+        stroke: url(#linear-gradient3);
+        stroke-width: 28px;
+      }
+
+      .st4 {
+        stroke: url(#linear-gradient1);
+        stroke-width: 24px;
+      }
+
+      .st11, .st5 {
+        opacity: .5;
+      }
+
+      .st5 {
+        isolation: isolate;
+        stroke: url(#linear-gradient2);
+        stroke-width: 34px;
+      }
+
+      .st6 {
+        stroke: #0f1c31;
+        stroke-opacity: .7;
+        stroke-width: 2px;
+      }
+
+      .st12 {
+        clip-path: url(#clippath);
+      }
+    </style>
+    <linearGradient id="linear-gradient" x1="-67.2" y1="740.7" x2="724.8" y2="-107.3" gradientTransform="translate(0 645.8) scale(1 -1)" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#172235"/>
+      <stop offset=".6" stop-color="#101a2c"/>
+      <stop offset="1" stop-color="#09111f"/>
+    </linearGradient>
+    <clipPath id="clippath">
+      <rect class="st0" x="2.9" y="2.9" width="640" height="640" rx="138" ry="138"/>
+    </clipPath>
+    <radialGradient id="radial-gradient" cx="22.4" cy="622.5" fx="22.4" fy="622.5" r="1" gradientTransform="translate(-310925.9 -9515) rotate(90) scale(430 -500)" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#4c5b70" stop-opacity=".4"/>
+      <stop offset=".6" stop-color="#243349" stop-opacity=".1"/>
+      <stop offset="1" stop-color="#0a1120" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="linear-gradient1" x1="88.9" y1="323.9" x2="556.9" y2="323.9" gradientTransform="translate(0 645.8) scale(1 -1)" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#8fbfd0"/>
+      <stop offset=".4" stop-color="#d5dec6"/>
+      <stop offset=".7" stop-color="#e1d1ae"/>
+      <stop offset="1" stop-color="#b58e82"/>
+    </linearGradient>
+    <linearGradient id="linear-gradient2" x1="125.9" y1="229.4" x2="526.9" y2="229.4" gradientTransform="translate(0 645.8) scale(1 -1)" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#15243b" stop-opacity=".2"/>
+      <stop offset="1" stop-color="#0a1325" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="linear-gradient3" x1="88.9" y1="325.9" x2="556.9" y2="325.9" gradientTransform="translate(0 645.8) scale(1 -1)" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#8fbfd0"/>
+      <stop offset=".4" stop-color="#d5dec6"/>
+      <stop offset=".7" stop-color="#e1d1ae"/>
+      <stop offset="1" stop-color="#b58e82"/>
+    </linearGradient>
+  </defs>
+  <g>
+    <rect class="st10" x="2.9" y="2.9" width="640" height="640" rx="138" ry="138"/>
+    <rect class="st1" x="4.4" y="4.4" width="637" height="637" rx="136.5" ry="136.5"/>
+    <g class="st12">
+      <g>
+        <rect class="st9" x="2.9" y="2.9" width="640" height="640"/>
+        <ellipse class="st8" cx="322.9" cy="96.9" rx="220" ry="146"/>
+        <ellipse class="st7" cx="318.9" cy="518.9" rx="270" ry="166"/>
+      </g>
+    </g>
+  </g>
+  <g class="st11">
+    <path class="st4" d="M88.9,450.9c0-171.6,115.6-258,234-258s234,86.4,234,258"/>
+  </g>
+  <path class="st5" d="M132.9,499.9c27-102,95-167,190-167s163,65,190,167"/>
+  <path class="st3" d="M88.9,448.9c0-171.6,115.6-258,234-258s234,86.4,234,258"/>
+  <path class="st2" d="M88.9,448.9c0-171.6,115.6-258,234-258s234,86.4,234,258"/>
+  <rect class="st6" x="2.9" y="2.9" width="640" height="640" rx="138" ry="138"/>
+</svg>

@@ -1,0 +1,16 @@
+# Development config — run with: go run ./cmd/webmail -config config.dev.toml
+
+listen_addr = "127.0.0.1:8092"
+data_dir = ".data"
+debug = true
+
+# Generate a key: openssl rand -hex 32
+# session_key = ""
+
+login_rate_limit_per_min = 30
+
+[mailhost]
+enabled = false
+api_addr = "http://127.0.0.1:8091"
+# admin_key = ""
+webmail_url = "http://localhost:8092"

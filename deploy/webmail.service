@@ -1,0 +1,25 @@
+[Unit]
+Description=Bifrost Webmail
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=bifrost-webmail
+Group=bifrost-webmail
+ExecStart=/opt/bifrost-webmail/bifrost-webmail -config /etc/bifrost-webmail/config.toml
+Restart=on-failure
+RestartSec=5
+
+WorkingDirectory=/var/lib/bifrost-webmail
+StateDirectory=bifrost-webmail
+
+# Hardening
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/bifrost-webmail
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,54 @@
+{{define "page-content"}}
+<div class="add-account-view">
+  <div class="settings-header">
+    <h2>Add Account</h2>
+  </div>
+
+  <form method="POST" action="/accounts/add" class="login-form" x-data="{ showAdvanced: false }">
+    <input type="hidden" name="_csrf" value="{{$.CSRFToken}}">
+
+    <div class="form-field">
+      <label for="email">Email</label>
+      <input type="email" id="email" name="email" required autofocus
+             placeholder="you@example.com">
+    </div>
+
+    <div class="form-field">
+      <label for="password">Password</label>
+      <input type="password" id="password" name="password" required>
+    </div>
+
+    <button type="button" class="toggle-advanced" @click="showAdvanced = !showAdvanced">
+      <span x-text="showAdvanced ? 'Hide server settings' : 'Server settings'"></span>
+    </button>
+
+    <div x-show="showAdvanced" x-cloak class="advanced-fields">
+      <div class="form-row">
+        <div class="form-field">
+          <label for="imap_host">IMAP Server</label>
+          <input type="text" id="imap_host" name="imap_host" placeholder="auto-detect">
+        </div>
+        <div class="form-field form-field-sm">
+          <label for="imap_port">Port</label>
+          <input type="number" id="imap_port" name="imap_port" placeholder="993">
+        </div>
+      </div>
+      <div class="form-row">
+        <div class="form-field">
+          <label for="smtp_host">SMTP Server</label>
+          <input type="text" id="smtp_host" name="smtp_host" placeholder="auto-detect">
+        </div>
+        <div class="form-field form-field-sm">
+          <label for="smtp_port">Port</label>
+          <input type="number" id="smtp_port" name="smtp_port" placeholder="587">
+        </div>
+      </div>
+    </div>
+
+    <div class="compose-actions">
+      <button type="submit" class="btn btn-primary">Add account</button>
+      <a href="/" class="btn btn-ghost">Cancel</a>
+    </div>
+  </form>
+</div>
+{{end}}

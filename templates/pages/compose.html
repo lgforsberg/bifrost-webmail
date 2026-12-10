@@ -1,0 +1,112 @@
+{{define "page-content"}}
+{{with .Content}}
+<div class="compose-view">
+  <div class="compose-header">
+    <h2>{{if .ReplyTo}}Reply{{else if .Forward}}Forward{{else}}Compose{{end}}</h2>
+  </div>
+
+  {{if .Error}}
+    <div class="alert alert-error">{{.Error}}</div>
+  {{end}}
+
+  <form class="compose-form"
+        x-data="{ sending: false, saving: false, dirty: false }"
+        @input="dirty = true"
+        enctype="multipart/form-data">
+    <div class="form-field">
+      <label for="to">To</label>
+      <input type="text" id="to" name="to" required
+             placeholder="recipient@example.com"
+             {{if .ReplyTo}}value="{{.ReplyTo.From.Address}}"{{end}}>
+    </div>
+    <div class="form-field inline-fields">
+      <div class="field-half">
+        <label for="cc">Cc</label>
+        <input type="text" id="cc" name="cc" placeholder="Optional">
+      </div>
+      <div class="field-half">
+        <label for="bcc">Bcc</label>
+        <input type="text" id="bcc" name="bcc" placeholder="Optional">
+      </div>
+    </div>
+    <div class="form-field">
+      <label for="subject">Subject</label>
+      <input type="text" id="subject" name="subject"
+             {{if .ReplyTo}}value="Re: {{.ReplyTo.Subject}}"{{end}}
+             {{if .Forward}}value="Fwd: {{.Forward.Subject}}"{{end}}>
+    </div>
+
+    {{if .ReplyTo}}
+      <input type="hidden" name="in_reply_to" value="{{.ReplyTo.MessageID}}">
+    {{end}}
+    {{if .Draft}}
+      <input type="hidden" name="draft_uid" value="{{.DraftUID}}">
+      <input type="hidden" name="draft_folder" value="{{.DraftFolder}}">
+    {{end}}
+
+    <div class="form-field compose-body-field">
+      <div id="editor" class="compose-editor">
+        <textarea id="text_body" name="text_body" rows="16"
+                  placeholder="Write your message...">{{if .ReplyTo}}
+
+---
+{{.ReplyTo.TextBody}}{{end}}{{if .Forward}}
+
+--- Forwarded message ---
+{{.Forward.TextBody}}{{end}}{{if .Draft}}{{.Draft.TextBody}}{{end}}</textarea>
+        <input type="hidden" name="html_body" value="">
+      </div>
+    </div>
+
+    <div class="compose-attachments" x-data="{ files: [] }">
+      <label class="attachment-drop"
+             @dragover.prevent="$el.classList.add('drag-over')"
+             @dragleave.prevent="$el.classList.remove('drag-over')"
+             @drop.prevent="$el.classList.remove('drag-over'); files = [...$refs.fileInput.files, ...$event.dataTransfer.files]; $refs.fileInput.files = $event.dataTransfer.files">
+        <input type="file" name="attachments" multiple x-ref="fileInput"
+               @change="files = Array.from($event.target.files)">
+        <span class="attachment-label">
+          <template x-if="files.length === 0">
+            <span>Drop files or click to attach</span>
+          </template>
+          <template x-if="files.length > 0">
+            <span x-text="files.length + ' file(s) selected'"></span>
+          </template>
+        </span>
+      </label>
+      <template x-if="files.length > 0">
+        <ul class="attachment-list">
+          <template x-for="(f, i) in files" :key="i">
+            <li x-text="f.name + ' (' + (f.size / 1024).toFixed(1) + ' KB)'"></li>
+          </template>
+        </ul>
+      </template>
+    </div>
+
+    <div class="compose-actions">
+      <button type="button" class="btn btn-primary"
+              @click="sending = true"
+              hx-post="/compose/send"
+              hx-include="closest form"
+              hx-encoding="multipart/form-data"
+              hx-headers='{"X-CSRF-Token": "{{$.CSRFToken}}"}'
+              :disabled="sending">
+        <span x-text="sending ? 'Sending…' : 'Send'"></span>
+      </button>
+      <button type="button" class="btn btn-ghost"
+              @click="saving = true"
+              hx-post="/compose/draft"
+              hx-include="closest form"
+              hx-encoding="multipart/form-data"
+              hx-headers='{"X-CSRF-Token": "{{$.CSRFToken}}"}'
+              hx-on::after-request="saving = false; dirty = false"
+              :disabled="saving">
+        <span x-text="saving ? 'Saving…' : 'Save draft'"></span>
+      </button>
+      <a href="/inbox" class="btn btn-ghost"
+         @click="if (dirty && !confirm('Discard this message?')) $event.preventDefault()">Discard</a>
+    </div>
+  </form>
+</div>
+{{end}}
+{{end}}

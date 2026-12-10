@@ -1,0 +1,23 @@
+# Bifrost Webmail — production config template
+
+listen_addr = "127.0.0.1:8092"
+data_dir = "/var/lib/bifrost-webmail"
+debug = false
+
+# Generate with: openssl rand -hex 32
+# session_key = "..."
+
+session_idle_timeout_days = 7
+session_absolute_timeout_days = 30
+login_rate_limit_per_min = 10
+
+[mailhost]
+enabled = false
+api_addr = "http://127.0.0.1:8091"
+# admin_key = "..."
+# webmail_url = "https://webmail.example.com"
+# provider_name = "Bifrost Mail"
+show_security = false
+# domains = ["example.com"]
+# imap_host = "mail.example.com"
+# smtp_host = "mail.example.com"

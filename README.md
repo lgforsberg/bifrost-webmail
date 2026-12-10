@@ -1,0 +1,126 @@
+# Bifrost Webmail
+
+Standalone Go webmail for end users — fast, calm browser-based access to IMAP/SMTP email accounts, built on [`github.com/lgforsberg/bifrost`](https://github.com/lgforsberg/bifrost).
+
+## Quick Start
+
+```bash
+# Development
+go run ./cmd/webmail -config config.dev.toml
+
+# Build
+go build -o bifrost-webmail ./cmd/webmail
+
+# Build Tiptap editor bundle (one-time)
+scripts/bundle-tiptap.sh
+
+# Production
+./bifrost-webmail -config /etc/bifrost-webmail/config.toml
+```
+
+## Architecture
+
+Single Go binary with embedded templates and static assets. No SPA JavaScript framework — server-rendered HTML with targeted interactivity.
+
+```
+cmd/webmail/         — entrypoint
+internal/
+  server/            — HTTP server, template loading, routes
+  handlers/          — page handlers (inbox, message, compose, search, settings)
+  session/           — SQLite session store, encrypted credential storage
+  imap/              — IMAP polling, SSE event dispatch
+  sanitize/          — HTML email sanitization, remote image proxy
+  discover/          — IMAP/SMTP auto-discovery by email domain
+modules/
+  mailhost/          — Optional Mail Host admin API integration
+templates/
+  layouts/           — base HTML layout
+  partials/          — sidebar, account bar, navigation
+  pages/             — inbox, message, compose, search, settings, login, approvals
+static/
+  css/               — Open Props tokens, layout, components, theme
+  js/                — htmx, Alpine.js, htmx SSE extension, Tiptap bundle
+  img/               — Bifrost logo
+deploy/              — systemd unit, Nginx config, production config template
+scripts/             — Tiptap bundler
+```
+
+### Frontend Stack
+
+| Layer | Technology | Role |
+|-------|-----------|------|
+| Rendering | Go `html/template` | Server-side HTML — per-page template cloning to avoid `{{define}}` collisions |
+| Interactivity | htmx | Partial updates, SSE connection, `HX-Redirect` for account switching and auth |
+| Client state | Alpine.js | Compose form, folder management, dropdowns, theme toggle, keyboard shortcuts |
+| Design tokens | Open Props | Spacing, sizing, easing, with custom neutral color palette |
+| Icons | Lucide | Inline SVG stroke icons for sidebar navigation |
+| Rich text | Tiptap | Headless editor, vanilla JS bundle via esbuild (vendored) |
+
+### Features
+
+| Feature | Implementation |
+|---------|---------------|
+| Inbox & folders | Pagination, unread counts, htmx partials. Expandable Folders section in sidebar with create/rename/delete via inline Alpine.js UI and htmx lazy loading. |
+| Message view | HTML sanitization + iframe `srcdoc`, auto-sizing iframe, remote image proxy, attachment download, plain text fallback |
+| Compose | Tiptap rich text (bold, italic, headings, lists, links, tables, code blocks), file attachments, drag-drop, Cc/Bcc toggle |
+| Reply/forward | Reply, reply all, forward — quoted content, correct threading headers |
+| Search | Server-side IMAP search by sender, subject, body, date, flags |
+| Multi-account | Vertical account bar, per-account independent sessions. Add/remove/switch with full page reload via `HX-Redirect`. IMAP/SMTP auto-discovery. |
+| Real-time | SSE with periodic IMAP polling, live unread counts, new mail notifications |
+| Approval flow | `$PendingApproval` IMAP keyword, review/approve/reject UI for agent-drafted mail |
+| Keyboard shortcuts | `j`/`k` navigate, `g`+`i`/`d`/`s` go-to, `c` compose, `r` reply, `a` reply all, `f` forward |
+| Dark/light mode | OS preference as default, manual toggle, `localStorage` persistence, no FOUC |
+| Sessions | Per-account independent sessions in SQLite with NaCl secretbox credential encryption |
+| Security | CSRF tokens per active session, login rate limiting, HTML email sanitization, remote image proxy, CSP headers |
+
+## Configuration
+
+TOML config file. Environment variables override config file values where noted.
+
+```toml
+listen_addr = "127.0.0.1:8092"
+data_dir = "/var/lib/bifrost-webmail"
+debug = false
+
+# 32-byte hex key — omit to auto-generate (sessions won't survive restarts)
+session_key = ""
+session_idle_timeout_days = 7
+session_absolute_timeout_days = 30
+login_rate_limit_per_min = 10
+
+[mailhost]
+enabled = false
+api_addr = "http://127.0.0.1:8091"
+admin_key = ""
+webmail_url = "https://webmail.example.com"
+provider_name = "Bifrost Mail"
+admin_emails = []
+show_security = false
+domains = ["example.com"]
+imap_host = "mail.example.com"
+smtp_host = "mail.example.com"
+```
+
+| Config Key | Env Override | Default | Description |
+|-----------|-------------|---------|-------------|
+| `listen_addr` | `LISTEN_ADDR` | `127.0.0.1:8092` | Listen address |
+| `data_dir` | `DATA_DIR` | `/var/lib/bifrost-webmail` | SQLite data directory |
+| `debug` | — | `false` | Debug logging |
+| `session_key` | `SESSION_KEY` | (ephemeral) | 64-char hex key (32 bytes) for session encryption |
+| `session_idle_timeout_days` | — | `7` | Session idle timeout |
+| `session_absolute_timeout_days` | — | `30` | Session absolute timeout |
+| `login_rate_limit_per_min` | — | `10` | Max login attempts per IP per minute |
+| `mailhost.enabled` | — | `false` | Enable optional Mail Host management module |
+| `mailhost.api_addr` | — | `http://127.0.0.1:8091` | Mail Host API address |
+| `mailhost.admin_key` | `MAILHOST_ADMIN_KEY` | — | Mail Host admin API key (also enables module) |
+| `mailhost.webmail_url` | `WEBMAIL_BASE_URL` | — | Public webmail base URL |
+| `mailhost.provider_name` | `MAILHOST_PROVIDER_NAME` | — | Optional provider label shown on Settings page |
+| `mailhost.admin_emails` | `MAILHOST_ADMIN_EMAILS` | `[]` | Comma-separated mailboxes granted the admin console |
+| `mailhost.show_security` | — | `false` | Show per-account Heimdal security panel |
+| `mailhost.domains` | `MAILHOST_DOMAINS` | `[]` | Domains mapped to `imap_host` / `smtp_host` for email+password login |
+| `mailhost.imap_host` | `MAILHOST_IMAP_HOST` | — | Default/discovered IMAPS (`993`) host |
+| `mailhost.smtp_host` | `MAILHOST_SMTP_HOST` | — | Default/discovered SMTPS (`465`) host |
+
+## License
+
+MIT License — Copyright (c) 2026 Lars Göran Forsberg. See [LICENSE](LICENSE).

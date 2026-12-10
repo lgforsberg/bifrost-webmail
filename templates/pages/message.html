@@ -1,0 +1,103 @@
+{{define "page-content"}}
+{{with .Content}}
+<div class="message-view">
+  {{if .Error}}
+    <div class="alert alert-error">{{.Error}}</div>
+  {{else if .Message}}
+    <div class="message-back">
+      <a href="/folder/{{.Folder}}" class="btn btn-ghost btn-sm">&larr; {{.Folder}}</a>
+    </div>
+    <div class="message-header">
+      <h2 class="message-subject">{{.Message.Subject}}</h2>
+      <div class="message-meta">
+        <div class="meta-row">
+          <span class="meta-label">From</span>
+          <span class="meta-value">{{.Message.From}}</span>
+        </div>
+        <div class="meta-row">
+          <span class="meta-label">To</span>
+          <span class="meta-value">
+            {{range $i, $to := .Message.To}}{{if $i}}, {{end}}{{$to.Address}}{{end}}
+          </span>
+        </div>
+        {{if .Message.Cc}}
+        <div class="meta-row">
+          <span class="meta-label">Cc</span>
+          <span class="meta-value">
+            {{range $i, $cc := .Message.Cc}}{{if $i}}, {{end}}{{$cc.Address}}{{end}}
+          </span>
+        </div>
+        {{end}}
+        <div class="meta-row">
+          <span class="meta-label">Date</span>
+          <span class="meta-value">{{.Message.Date}}</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="message-actions">
+      <a href="/compose?reply_folder={{.Folder}}&reply_uid={{.Message.UID}}"
+         class="btn btn-ghost">Reply</a>
+      <a href="/compose?reply_folder={{.Folder}}&reply_uid={{.Message.UID}}&reply_all=true"
+         class="btn btn-ghost">Reply All</a>
+      <a href="/compose?forward_folder={{.Folder}}&forward_uid={{.Message.UID}}"
+         class="btn btn-ghost">Forward</a>
+      <button class="btn btn-ghost"
+              hx-post="/message/{{.Folder}}/{{.Message.UID}}/archive"
+              hx-headers='{"X-CSRF-Token": "{{$.CSRFToken}}"}'
+              hx-swap="none">Archive</button>
+      <button class="btn btn-ghost btn-danger"
+              hx-post="/message/{{.Folder}}/{{.Message.UID}}/delete"
+              hx-headers='{"X-CSRF-Token": "{{$.CSRFToken}}"}'
+              hx-swap="none"
+              hx-confirm="Delete this message?">Delete</button>
+    </div>
+
+    <div class="message-body">
+      {{if .Message.HTMLBody}}
+        <iframe class="message-iframe" srcdoc="{{.Message.HTMLBody}}" sandbox="allow-same-origin"></iframe>
+        <script>
+          (function() {
+            var iframe = document.querySelector('.message-iframe');
+            if (!iframe) return;
+            function resize() {
+              try {
+                var h = iframe.contentDocument.documentElement.scrollHeight;
+                if (h > 0) iframe.style.height = h + 'px';
+              } catch(e) {}
+            }
+            iframe.addEventListener('load', function() {
+              resize();
+              var imgs = iframe.contentDocument.querySelectorAll('img');
+              var pending = imgs.length;
+              if (pending === 0) return;
+              imgs.forEach(function(img) {
+                if (img.complete) { pending--; if (pending === 0) resize(); }
+                else {
+                  img.addEventListener('load', function() { pending--; if (pending === 0) resize(); });
+                  img.addEventListener('error', function() { pending--; if (pending === 0) resize(); });
+                }
+              });
+            });
+          })();
+        </script>
+      {{else}}
+        <div class="message-text">{{.Message.TextBody}}</div>
+      {{end}}
+    </div>
+
+    {{if .Message.Attachments}}
+    <div class="message-attachments">
+      <h3 class="attachments-title">Attachments</h3>
+      {{range .Message.Attachments}}
+      <a href="/attachment/{{$.Folder}}/{{$.Message.UID}}/{{.Filename}}" class="attachment-item" download>
+        <span class="attachment-name">{{.Filename}}</span>
+        <span class="attachment-size">{{.Size}}</span>
+      </a>
+      {{end}}
+    </div>
+    {{end}}
+  {{end}}
+</div>
+{{end}}
+{{end}}

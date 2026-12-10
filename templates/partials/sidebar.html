@@ -1,0 +1,134 @@
+{{define "sidebar.html"}}
+<aside class="sidebar" hx-ext="sse" sse-connect="/events">
+  <div class="sidebar-header">
+    <span class="sidebar-email" title="{{.Account.Email}}">{{.Account.Email}}</span>
+  </div>
+
+  <nav class="sidebar-nav" aria-label="Navigation">
+    <a href="/compose" class="nav-compose-btn">Compose</a>
+
+    <div class="nav-group">
+      <a href="/inbox" class="nav-item {{activeClass .ActiveNav "inbox"}}">
+        <span class="nav-icon"><svg viewBox="0 0 24 24"><path d="M22 12h-6l-2 3h-4l-2-3H2"/><path d="M5.45 5.11L2 12v6a2 2 0 002 2h16a2 2 0 002-2v-6l-3.45-6.89A2 2 0 0016.76 4H7.24a2 2 0 00-1.79 1.11z"/></svg></span>
+        <span class="nav-label">Inbox</span>
+        <span class="nav-badge" id="badge-inbox" style="display:none"></span>
+      </a>
+      <a href="/drafts" class="nav-item {{activeClass .ActiveNav "drafts"}}">
+        <span class="nav-icon"><svg viewBox="0 0 24 24"><path d="M11 4H4a2 2 0 00-2 2v14a2 2 0 002 2h14a2 2 0 002-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 013 3L12 15l-4 1 1-4 9.5-9.5z"/></svg></span>
+        <span class="nav-label">Drafts</span>
+      </a>
+      <a href="/folder/Sent" class="nav-item {{activeClass .ActiveNav "sent"}}">
+        <span class="nav-icon"><svg viewBox="0 0 24 24"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg></span>
+        <span class="nav-label">Sent</span>
+      </a>
+      <a href="/folder/Archive" class="nav-item {{activeClass .ActiveNav "archive"}}">
+        <span class="nav-icon"><svg viewBox="0 0 24 24"><polyline points="21 8 21 21 3 21 3 8"/><rect x="1" y="3" width="22" height="5" rx="1"/></svg></span>
+        <span class="nav-label">Archive</span>
+      </a>
+      <a href="/folder/Trash" class="nav-item {{activeClass .ActiveNav "trash"}}">
+        <span class="nav-icon"><svg viewBox="0 0 24 24"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 01-2 2H7a2 2 0 01-2-2V6m3 0V4a2 2 0 012-2h4a2 2 0 012 2v2"/></svg></span>
+        <span class="nav-label">Trash</span>
+      </a>
+    </div>
+
+    <div class="nav-group" x-data="{
+      open: localStorage.getItem('folders-open') === 'true',
+      creating: false,
+      newName: ''
+    }">
+      <div class="nav-item folders-toggle" @click="open = !open; localStorage.setItem('folders-open', open)" style="cursor:pointer">
+        <span class="nav-icon"><svg viewBox="0 0 24 24"><path d="M22 19a2 2 0 01-2 2H4a2 2 0 01-2-2V5a2 2 0 012-2h5l2 3h9a2 2 0 012 2z"/></svg></span>
+        <span class="nav-label">Folders</span>
+        <span class="nav-badge nav-badge-muted" id="badge-folders" style="display:none"></span>
+        <span class="folders-chevron" :class="{ 'chevron-open': open }">
+          <svg viewBox="0 0 24 24" width="14" height="14"><polyline points="9 18 15 12 9 6"/></svg>
+        </span>
+      </div>
+
+      <div class="folders-list" x-show="open" x-cloak
+           hx-get="/sidebar/folders" hx-trigger="load, folderChanged from:body"
+           hx-swap="innerHTML" id="custom-folders">
+      </div>
+
+      <div class="folder-create-row" x-show="open" x-cloak>
+        <button class="folder-add-btn" x-show="!creating" @click.stop="creating = true; $nextTick(() => $refs.folderInput.focus())">
+          <svg viewBox="0 0 24 24" width="14" height="14"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+          <span>New folder</span>
+        </button>
+        <form class="folder-create-form" x-show="creating" x-cloak
+              hx-post="/folders/create" hx-swap="none"
+              @htmx:after-request="if(event.detail.successful){creating=false;newName='';htmx.trigger(document.body,'folderChanged')}"
+              @keydown.escape="creating = false; newName = ''">
+          <input type="hidden" name="_csrf" value="{{.CSRFToken}}">
+          <input type="text" name="name" x-model="newName" x-ref="folderInput"
+                 placeholder="Folder name" class="folder-create-input"
+                 @blur="if(!newName) creating = false">
+        </form>
+      </div>
+    </div>
+
+    <div class="nav-group">
+      <a href="/search" class="nav-item {{activeClass .ActiveNav "search"}}">
+        <span class="nav-icon"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg></span>
+        <span class="nav-label">Search</span>
+      </a>
+      <a href="/approvals" class="nav-item {{activeClass .ActiveNav "approvals"}}">
+        <span class="nav-icon"><svg viewBox="0 0 24 24"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg></span>
+        <span class="nav-label">Approvals</span>
+        <span class="nav-badge" id="badge-approvals" style="display:none"></span>
+      </a>
+    </div>
+
+    {{range .ModuleNavs}}
+    <div class="nav-group">
+      <a href="{{.Path}}" class="nav-item">
+        <span class="nav-icon"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 010 2.83 2 2 0 01-2.83 0l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-2 2 2 2 0 01-2-2v-.09A1.65 1.65 0 009 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83 0 2 2 0 010-2.83l.06-.06A1.65 1.65 0 004.68 15a1.65 1.65 0 00-1.51-1H3a2 2 0 01-2-2 2 2 0 012-2h.09A1.65 1.65 0 004.6 9a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 010-2.83 2 2 0 012.83 0l.06.06A1.65 1.65 0 009 4.68a1.65 1.65 0 001-1.51V3a2 2 0 012-2 2 2 0 012 2v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 0 2 2 0 010 2.83l-.06.06A1.65 1.65 0 0019.4 9a1.65 1.65 0 001.51 1H21a2 2 0 012 2 2 2 0 01-2 2h-.09a1.65 1.65 0 00-1.51 1z"/></svg></span>
+        <span class="nav-label">{{.Label}}</span>
+        {{if .Badge}}<span class="nav-badge">{{.Badge}}</span>{{end}}
+      </a>
+    </div>
+    {{end}}
+  </nav>
+
+  <div class="sidebar-footer">
+    <a href="/settings" class="nav-item {{activeClass .ActiveNav "settings"}}">
+      <span class="nav-icon"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 010 2.83 2 2 0 01-2.83 0l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-2 2 2 2 0 01-2-2v-.09A1.65 1.65 0 009 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83 0 2 2 0 010-2.83l.06-.06A1.65 1.65 0 004.68 15a1.65 1.65 0 00-1.51-1H3a2 2 0 01-2-2 2 2 0 012-2h.09A1.65 1.65 0 004.6 9a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 010-2.83 2 2 0 012.83 0l.06.06A1.65 1.65 0 009 4.68a1.65 1.65 0 001-1.51V3a2 2 0 012-2 2 2 0 012 2v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 0 2 2 0 010 2.83l-.06.06A1.65 1.65 0 0019.4 9a1.65 1.65 0 001.51 1H21a2 2 0 012 2 2 2 0 01-2 2h-.09a1.65 1.65 0 00-1.51 1z"/></svg></span>
+      <span class="nav-label">Settings</span>
+    </a>
+    <form method="POST" action="/logout" style="display:contents">
+      <input type="hidden" name="_csrf" value="{{.CSRFToken}}">
+      <button type="submit" class="nav-item nav-logout">
+        <span class="nav-icon"><svg viewBox="0 0 24 24"><path d="M9 21H5a2 2 0 01-2-2V5a2 2 0 012-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg></span>
+        <span class="nav-label">Sign out</span>
+      </button>
+    </form>
+  </div>
+</aside>
+
+<script>
+document.addEventListener('htmx:sseMessage', function(e) {
+  if (e.detail.type !== 'unreadCount') return;
+  try {
+    var data = JSON.parse(e.detail.data);
+    var inboxBadge = document.getElementById('badge-inbox');
+    var approvalBadge = document.getElementById('badge-approvals');
+    if (inboxBadge) {
+      if (data.inbox > 0) {
+        inboxBadge.textContent = data.inbox;
+        inboxBadge.style.display = '';
+      } else {
+        inboxBadge.style.display = 'none';
+      }
+    }
+    if (approvalBadge) {
+      if (data.approvals > 0) {
+        approvalBadge.textContent = data.approvals;
+        approvalBadge.style.display = '';
+      } else {
+        approvalBadge.style.display = 'none';
+      }
+    }
+  } catch(err) {}
+});
+</script>
+{{end}}
