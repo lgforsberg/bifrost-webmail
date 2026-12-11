@@ -1,12 +1,97 @@
+{{/*
+  Mail view: a message list and a reading pane, always rendered together.
+
+  CSS decides the arrangement. When the content area is wide enough the panes
+  sit side by side; otherwise only one shows at a time, the reader whenever it
+  holds a message. Clicking a row swaps just the reader (#reader-pane), and
+  "Load more" swaps just its own placeholder (#list-more).
+
+  Every block receives the root pageData, so $.CSRFToken works everywhere.
+*/}}
+
 {{define "page-content"}}
-{{with .Content}}
+<div class="mail-view">
+  <section class="list-pane" aria-label="Messages">
+    {{template "list" .}}
+  </section>
+  <section class="reader-pane" id="reader-pane" aria-label="Message" aria-live="polite">
+    {{template "reader" .}}
+  </section>
+</div>
+{{end}}
+
+{{define "list"}}
+{{with .Content.List}}
+<div class="inbox-view">
+  <div class="inbox-header">
+    <h2 class="inbox-title">{{.FolderDisplay}}</h2>
+    {{if .Messages}}<span class="inbox-count">{{len .Messages}}{{if .HasMore}}+{{end}}</span>{{end}}
+  </div>
+
+  {{if .Error}}
+    <div class="alert alert-error">{{.Error}}</div>
+  {{else if not .Messages}}
+    <div class="empty-state">
+      <p class="empty-title">No messages</p>
+      <p class="empty-desc">This folder is empty</p>
+    </div>
+  {{else}}
+    <div class="message-list" id="message-list">
+      {{template "message-rows" $}}
+    </div>
+  {{end}}
+</div>
+{{end}}
+{{end}}
+
+{{define "message-rows"}}
+{{with .Content.List}}
+  {{range .Messages}}
+  <a href="/message/{{.Folder}}/{{.UID}}"
+     class="message-row{{if .Unread}} unread{{end}}{{if .Flagged}} flagged{{end}}{{if .Selected}} is-selected{{end}}"
+     {{if .Selected}}aria-current="true"{{end}}
+     hx-get="/message/{{.Folder}}/{{.UID}}"
+     hx-target="#reader-pane"
+     hx-push-url="true">
+    <div class="msg-indicator">
+      {{if .Unread}}<span class="unread-dot"></span>{{end}}
+    </div>
+    <div class="msg-content">
+      <div class="msg-top-line">
+        <span class="msg-from">{{.From}}</span>
+        <span class="msg-date">{{.Date}}</span>
+      </div>
+      <div class="msg-bottom-line">
+        <span class="msg-subject">{{if .Subject}}{{.Subject}}{{else}}<em>(no subject)</em>{{end}}</span>
+        {{if .HasAttachment}}<span class="msg-attachment" title="Has attachment">&#128206;</span>{{end}}
+        {{if .Flagged}}<span class="msg-flag" title="Flagged">&#9733;</span>{{end}}
+      </div>
+    </div>
+  </a>
+  {{end}}
+  {{if .HasMore}}
+  <div class="pagination" id="list-more">
+    <a href="{{.FolderPath}}?page={{add .Page 1}}"
+       class="btn btn-ghost"
+       hx-get="{{.FolderPath}}?page={{add .Page 1}}"
+       hx-target="#list-more"
+       hx-swap="outerHTML">
+      Load more
+    </a>
+  </div>
+  {{end}}
+{{end}}
+{{end}}
+
+{{define "reader"}}
+{{with .Content.Reader}}
 <div class="message-view">
+  <div class="message-back">
+    <a href="{{.FolderPath}}" class="btn btn-ghost btn-sm">&larr; {{.FolderDisplay}}</a>
+  </div>
   {{if .Error}}
     <div class="alert alert-error">{{.Error}}</div>
   {{else if .Message}}
-    <div class="message-back">
-      <a href="/folder/{{.Folder}}" class="btn btn-ghost btn-sm">&larr; {{.Folder}}</a>
-    </div>
     <div class="message-header">
       <h2 class="message-subject">{{.Message.Subject}}</h2>
       <div class="message-meta">
@@ -58,7 +143,7 @@
         <iframe class="message-iframe" srcdoc="{{.Message.HTMLBody}}" sandbox="allow-same-origin"></iframe>
         <script>
           (function() {
-            var iframe = document.querySelector('.message-iframe');
+            var iframe = document.querySelector('#reader-pane .message-iframe');
             if (!iframe) return;
             function resize() {
               try {
@@ -90,7 +175,7 @@
     <div class="message-attachments">
       <h3 class="attachments-title">Attachments</h3>
       {{range .Message.Attachments}}
-      <a href="/attachment/{{$.Folder}}/{{$.Message.UID}}/{{.Filename}}" class="attachment-item" download>
+      <a href="/attachment/{{$.Content.Reader.Folder}}/{{$.Content.Reader.Message.UID}}/{{.Filename}}" class="attachment-item" download>
         <span class="attachment-name">{{.Filename}}</span>
         <span class="attachment-size">{{.Size}}</span>
       </a>
@@ -98,6 +183,10 @@
     </div>
     {{end}}
   {{end}}
+</div>
+{{else}}
+<div class="reader-empty">
+  <p class="empty-desc">Select a message to read it here</p>
 </div>
 {{end}}
 {{end}}

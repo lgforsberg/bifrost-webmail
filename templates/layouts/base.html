@@ -4,17 +4,19 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{{.Title}} — Bifrost</title>
-  <link rel="stylesheet" href="/static/css/open-props.min.css">
-  <link rel="stylesheet" href="/static/css/tokens.css">
-  <link rel="stylesheet" href="/static/css/base.css">
-  <link rel="stylesheet" href="/static/css/layout.css">
-  <link rel="stylesheet" href="/static/css/components.css">
-  <link rel="stylesheet" href="/static/css/editor.css">
-  <link rel="stylesheet" href="/static/css/polish.css">
-  <script src="/static/js/htmx.min.js"></script>
-  <script src="/static/js/tiptap-bundle.js"></script>
-  <script src="/static/js/editor.js"></script>
-  <script src="/static/js/shortcuts.js"></script>
+  <link rel="stylesheet" href="{{asset "css/open-props.min.css"}}">
+  <link rel="stylesheet" href="{{asset "css/tokens.css"}}">
+  <link rel="stylesheet" href="{{asset "css/base.css"}}">
+  <link rel="stylesheet" href="{{asset "css/layout.css"}}">
+  <link rel="stylesheet" href="{{asset "css/components.css"}}">
+  <link rel="stylesheet" href="{{asset "css/editor.css"}}">
+  <link rel="stylesheet" href="{{asset "css/polish.css"}}">
+  <link rel="stylesheet" href="{{asset "css/mail-view.css"}}">
+  <script src="{{asset "js/htmx.min.js"}}"></script>
+  <script src="{{asset "js/tiptap-bundle.js"}}"></script>
+  <script src="{{asset "js/editor.js"}}"></script>
+  <script src="{{asset "js/shortcuts.js"}}"></script>
+  <script src="{{asset "js/panes.js"}}"></script>
   <script>
     (function() {
       var saved = localStorage.getItem('webmail-theme');
@@ -25,8 +27,8 @@
       }
     })();
   </script>
-  <link rel="icon" type="image/svg+xml" href="/static/img/bifrost_icon.svg">
-  <script defer src="/static/js/alpine.min.js"></script>
+  <link rel="icon" type="image/svg+xml" href="{{asset "img/bifrost_icon.svg"}}">
+  <script defer src="{{asset "js/alpine.min.js"}}"></script>
   <script>
     document.addEventListener('DOMContentLoaded', function() {
       window.matchMedia('(prefers-color-scheme: light)').addEventListener('change', function(e) {
@@ -63,6 +65,9 @@
   {{end}}
 </body>
 </html>
+
+{{define "htmx-title"}}<title>{{.Title}} — Bifrost</title>
+{{end}}
 
 {{define "page-content"}}
   {{/* Override in page templates */}}

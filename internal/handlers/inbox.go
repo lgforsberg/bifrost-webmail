@@ -1,37 +1,49 @@
 package handlers
 
 import (
+	"context"
 	"net/http"
+	"net/url"
 	"strconv"
+
+	maillib "github.com/lgforsberg/bifrost/mail"
 )
+
+// Fragment targets the mail view swaps into; see templates/pages/mail.html.
+const (
+	targetReader   = "reader-pane"
+	targetListMore = "list-more"
+)
+
+const listPageSize = 50
+
+// mailViewData drives mail.html: a message list and a reading pane.
+// Reader is nil when no message is open.
+type mailViewData struct {
+	List   *inboxData
+	Reader *messageViewData
+}
 
 type inboxData struct {
 	Folder        string
 	FolderDisplay string
-	Folders       []folderInfo
+	FolderPath    string
 	Messages      []messageRow
 	Page          int
 	HasMore       bool
 	Error         string
 }
 
-type folderInfo struct {
-	Name       string
-	Icon       string
-	Unread     int
-	IsSpecial  bool
-	Attributes []string
-}
-
 type messageRow struct {
-	UID     uint32
-	From    string
-	Subject string
-	Date    string
-	Unread  bool
-	Flagged bool
+	UID           uint32
+	From          string
+	Subject       string
+	Date          string
+	Unread        bool
+	Flagged       bool
 	HasAttachment bool
-	Folder  string
+	Selected      bool
+	Folder        string
 }
 
 func (h *Handlers) Inbox(w http.ResponseWriter, r *http.Request) {
@@ -52,7 +64,6 @@ func (h *Handlers) folderView(w http.ResponseWriter, r *http.Request, folder str
 		http.Redirect(w, r, "/login", http.StatusSeeOther)
 		return
 	}
-
 	acct := &sess.Accounts[sess.ActiveIdx]
 
 	page := 1
@@ -62,80 +73,40 @@ func (h *Handlers) folderView(w http.ResponseWriter, r *http.Request, folder str
 		}
 	}
 
-	limit := 50
-	offset := (page - 1) * limit
-
+	list := &inboxData{Folder: folder, FolderDisplay: folderDisplay(folder), FolderPath: folderPath(folder), Page: page}
 	client, err := h.imapClient(r.Context(), acct)
 	if err != nil {
-		data := h.page(r, "Inbox", "inbox", &inboxData{FolderDisplay: "Inbox", Error: "Could not connect to mail server"})
-		h.render(w, r, "inbox.html", data)
+		list.Error = "Could not connect to mail server"
+	} else {
+		defer client.Close()
+		h.loadList(r.Context(), client, list, 0)
+	}
+
+	data := h.page(r, list.FolderDisplay, folderNav(folder), &mailViewData{List: list})
+	if htmxTarget(r) == targetListMore {
+		h.renderBlocks(w, "mail.html", data, "message-rows")
 		return
 	}
-	defer client.Close()
+	h.render(w, r, "mail.html", data)
+}
 
-	folders, err := client.ListFolders(r.Context())
+// loadList fills list with one page of envelopes from list.Folder. The row
+// whose UID matches selected is marked, so a full page load of a message
+// highlights it in the list.
+func (h *Handlers) loadList(ctx context.Context, client *maillib.IMAPClient, list *inboxData, selected uint32) {
+	offset := (list.Page - 1) * listPageSize
+	envelopes, err := client.ListEnvelopes(ctx, list.Folder, listPageSize+1, offset)
 	if err != nil {
-		h.logger.Error("list folders", "err", err)
-	}
-
-	var folderInfos []folderInfo
-	for _, f := range folders {
-		icon := "folder"
-		isSpecial := false
-		for _, attr := range f.Attributes {
-			switch attr {
-			case "\\Inbox":
-				icon = "inbox"
-				isSpecial = true
-			case "\\Sent":
-				icon = "send"
-				isSpecial = true
-			case "\\Drafts":
-				icon = "edit"
-				isSpecial = true
-			case "\\Trash":
-				icon = "trash"
-				isSpecial = true
-			case "\\Junk":
-				icon = "alert-triangle"
-				isSpecial = true
-			case "\\Archive":
-				icon = "archive"
-				isSpecial = true
-			case "\\Noselect":
-				continue
-			}
-		}
-		folderInfos = append(folderInfos, folderInfo{
-			Name:       f.Name,
-			Icon:       icon,
-			IsSpecial:  isSpecial,
-			Attributes: f.Attributes,
-		})
-	}
-
-	envelopes, err := client.ListEnvelopes(r.Context(), folder, limit+1, offset)
-	if err != nil {
-		displayName := folder
-		if folder == "INBOX" {
-			displayName = "Inbox"
-		}
-		data := h.page(r, folder, "inbox", &inboxData{
-			Folder:        folder,
-			FolderDisplay: displayName,
-			Folders:       folderInfos,
-			Error:         "Could not load messages",
-		})
-		h.render(w, r, "inbox.html", data)
+		h.logger.Error("list envelopes", "folder", list.Folder, "err", err)
+		list.Error = "Could not load messages"
 		return
 	}
 
-	hasMore := len(envelopes) > limit
-	if hasMore {
-		envelopes = envelopes[:limit]
+	list.HasMore = len(envelopes) > listPageSize
+	if list.HasMore {
+		envelopes = envelopes[:listPageSize]
 	}
 
-	var messages []messageRow
 	for _, env := range envelopes {
 		unread := true
 		flagged := false
@@ -153,33 +124,45 @@ func (h *Handlers) folderView(w http.ResponseWriter, r *http.Request, folder str
 			from = env.From.Name
 		}
 
-		messages = append(messages, messageRow{
-			UID:     env.UID,
-			From:    from,
-			Subject: env.Subject,
-			Date:    formatDate(env.Date),
-			Unread:  unread,
-			Flagged: flagged,
-			Folder:  folder,
+		list.Messages = append(list.Messages, messageRow{
+			UID:      env.UID,
+			From:     from,
+			Subject:  env.Subject,
+			Date:     formatDate(env.Date),
+			Unread:   unread,
+			Flagged:  flagged,
+			Selected: selected != 0 && env.UID == selected,
+			Folder:   list.Folder,
 		})
 	}
+}
 
-	navKey := "inbox"
-	title := "Inbox"
-	displayName := "Inbox"
-	if folder != "INBOX" {
-		navKey = ""
-		title = folder
-		displayName = folder
+func folderDisplay(folder string) string {
+	if folder == "INBOX" {
+		return "Inbox"
 	}
+	return folder
+}
 
-	data := h.page(r, title, navKey, &inboxData{
-		Folder:        folder,
-		FolderDisplay: displayName,
-		Folders:       folderInfos,
-		Messages:      messages,
-		Page:          page,
-		HasMore:       hasMore,
-	})
-	h.render(w, r, "inbox.html", data)
+func folderPath(folder string) string {
+	if folder == "INBOX" {
+		return "/inbox"
+	}
+	return "/folder/" + url.PathEscape(folder)
+}
+
+func folderNav(folder string) string {
+	if folder == "INBOX" {
+		return "inbox"
+	}
+	return ""
+}
+
+// htmxTarget is the id of the element an htmx request will swap into, or ""
+// for a plain browser request.
+func htmxTarget(r *http.Request) string {
+	if r.Header.Get("HX-Request") != "true" {
+		return ""
+	}
+	return r.Header.Get("HX-Target")
 }

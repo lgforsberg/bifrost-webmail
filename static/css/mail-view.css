@@ -1,0 +1,85 @@
+/*
+ * Mail view: message list and reading pane (templates/pages/mail.html).
+ *
+ * Both panes are always in the markup. When the content area is at least
+ * 60rem wide they sit side by side and scroll independently. Narrower, only
+ * one shows: the reader while it holds a message, the list otherwise.
+ *
+ * This is a container query on .content rather than a media query, so the
+ * account bar and sidebar are already subtracted from the width.
+ */
+
+.content {
+  container: content / inline-size;
+  --pane-padding: 1.5rem;
+}
+
+/* The panes own the padding, so the split layout can run edge to edge. */
+.content:has(> .mail-view) {
+  padding: 0;
+}
+
+.list-pane,
+.reader-pane {
+  padding: var(--pane-padding);
+}
+
+/* Narrow: one pane at a time. */
+.reader-pane:not(:has(.message-view)) {
+  display: none;
+}
+.mail-view:has(.reader-pane .message-view) .list-pane {
+  display: none;
+}
+
+.message-row.is-selected {
+  background: var(--bg-surface-active);
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+
+.reader-empty {
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+@media (max-width: 768px) {
+  .content {
+    --pane-padding: 1rem;
+  }
+}
+
+/* Wide: list and reader side by side. */
+@container content (min-width: 60rem) {
+  .mail-view {
+    display: grid;
+    grid-template-columns: minmax(20rem, 26rem) minmax(0, 1fr);
+    height: 100%;
+  }
+
+  .list-pane,
+  .reader-pane,
+  .reader-pane:not(:has(.message-view)),
+  .mail-view:has(.reader-pane .message-view) .list-pane {
+    display: block;
+    min-height: 0;
+    overflow-y: auto;
+  }
+
+  .list-pane {
+    padding-inline: 0.5rem;
+    border-right: 1px solid var(--border-subtle);
+  }
+  .list-pane .inbox-view {
+    max-width: none;
+  }
+  .list-pane .inbox-header {
+    padding-inline: 0.75rem;
+  }
+
+  /* Both panes are on screen, so "back to the list" has nowhere to go. */
+  .reader-pane .message-back {
+    display: none;
+  }
+}

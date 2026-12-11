@@ -36,10 +36,10 @@ modules/
 templates/
   layouts/           — base HTML layout
   partials/          — sidebar, account bar, navigation
-  pages/             — inbox, message, compose, search, settings, login, approvals
+  pages/             — mail (list + reader), compose, search, settings, login, approvals
 static/
-  css/               — Open Props tokens, layout, components, theme
-  js/                — htmx, Alpine.js, htmx SSE extension, Tiptap bundle
+  css/               — Open Props tokens, layout, components, theme, mail view
+  js/                — htmx, Alpine.js, htmx SSE extension, Tiptap bundle, pane sync
   img/               — Bifrost logo
 deploy/              — systemd unit, Nginx config, production config template
 scripts/             — Tiptap bundler
@@ -60,7 +60,8 @@ scripts/             — Tiptap bundler
 
 | Feature | Implementation |
 |---------|---------------|
-| Inbox & folders | Pagination, unread counts, htmx partials. Expandable Folders section in sidebar with create/rename/delete via inline Alpine.js UI and htmx lazy loading. |
+| Reading pane | List and message side by side when the content area is at least 60rem wide (a CSS container query, so the sidebar counts). Narrower, one pane at a time with a back link. Clicking a row swaps only the reader; a direct link to a message renders both panes with the row selected. |
+| Inbox & folders | Pagination ("Load more" appends rows in place), unread counts, htmx partials. Expandable Folders section in sidebar with create/rename/delete via inline Alpine.js UI and htmx lazy loading. |
 | Message view | HTML sanitization + iframe `srcdoc`, auto-sizing iframe, remote image proxy, attachment download, plain text fallback |
 | Compose | Tiptap rich text (bold, italic, headings, lists, links, tables, code blocks), file attachments, drag-drop, Cc/Bcc toggle |
 | Reply/forward | Reply, reply all, forward — quoted content, correct threading headers |
@@ -68,9 +69,10 @@ scripts/             — Tiptap bundler
 | Multi-account | Vertical account bar, per-account independent sessions. Add/remove/switch with full page reload via `HX-Redirect`. IMAP/SMTP auto-discovery. |
 | Real-time | SSE with periodic IMAP polling, live unread counts, new mail notifications |
 | Approval flow | `$PendingApproval` IMAP keyword, review/approve/reject UI for agent-drafted mail |
-| Keyboard shortcuts | `j`/`k` navigate, `g`+`i`/`d`/`s` go-to, `c` compose, `r` reply, `a` reply all, `f` forward |
+| Keyboard shortcuts | `j`/`k` navigate (from the open message), `Enter` open, `g`+`i`/`d`/`s` go-to, `c` compose, `r` reply, `a` reply all, `f` forward |
 | Dark/light mode | OS preference as default, manual toggle, `localStorage` persistence, no FOUC |
 | Sessions | Per-account independent sessions in SQLite with NaCl secretbox credential encryption |
+| Static assets | Embedded in the binary. Templates link them with `{{asset "css/base.css"}}`, which appends a content hash (`?v=…`); hashed URLs are cached for a year, anything else revalidates by ETag. A deploy reaches browsers on the next page load. |
 | Security | CSRF tokens per active session, login rate limiting, HTML email sanitization, remote image proxy, CSP headers |
 
 ## Configuration

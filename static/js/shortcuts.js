@@ -105,7 +105,8 @@
     var rows = document.querySelectorAll('.message-row a, .message-row');
     if (!rows.length) return;
 
-    var current = document.querySelector('.message-row.is-focused');
+    var current = document.querySelector('.message-row.is-focused') ||
+                  document.querySelector('.message-row.is-selected');
     var idx = -1;
     if (current) {
       idx = Array.prototype.indexOf.call(rows, current);

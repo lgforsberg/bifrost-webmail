@@ -1,16 +1,17 @@
 package handlers
 
 import (
+	"bytes"
 	"context"
 	"html/template"
 	"log/slog"
 	"net/http"
 
-	maillib "github.com/lgforsberg/bifrost/mail"
 	"github.com/lgforsberg/bifrost-webmail/internal/auth"
 	"github.com/lgforsberg/bifrost-webmail/internal/config"
 	"github.com/lgforsberg/bifrost-webmail/internal/module"
 	"github.com/lgforsberg/bifrost-webmail/internal/session"
+	maillib "github.com/lgforsberg/bifrost/mail"
 )
 
 type Handlers struct {
@@ -75,7 +76,20 @@ func (h *Handlers) page(r *http.Request, title, activeNav string, content any) p
 	}
 }
 
+// render writes a full page, or just its "page-content" block for an htmx
+// request, which swaps it into #main-content.
 func (h *Handlers) render(w http.ResponseWriter, r *http.Request, tmpl string, data pageData) {
+	if data.IsHTMX {
+		h.renderBlocks(w, tmpl, data, "htmx-title", "page-content")
+		return
+	}
+	h.renderBlocks(w, tmpl, data, "base.html")
+}
+
+// renderBlocks writes the named blocks of a page template, in order. An htmx
+// fragment that amounts to navigation should lead with "htmx-title": htmx
+// lifts that <title> into document.title, so the tab title keeps up.
+func (h *Handlers) renderBlocks(w http.ResponseWriter, tmpl string, data pageData, blocks ...string) {
 	t, ok := h.pages[tmpl]
 	if !ok {
 		h.logger.Error("template not found", "template", tmpl)
@@ -83,16 +97,17 @@ func (h *Handlers) render(w http.ResponseWriter, r *http.Request, tmpl string, d
 		return
 	}
 
-	execName := "base.html"
-	if data.IsHTMX {
-		execName = "page-content"
+	// Buffer so a failing block yields a clean 500, not half a page.
+	var buf bytes.Buffer
+	for _, b := range blocks {
+		if err := t.ExecuteTemplate(&buf, b, data); err != nil {
+			h.logger.Error("template render", "template", tmpl, "block", b, "err", err)
+			http.Error(w, "render error", http.StatusInternalServerError)
+			return
+		}
 	}
-
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	if err := t.ExecuteTemplate(w, execName, data); err != nil {
-		h.logger.Error("template render", "template", tmpl, "err", err)
-		http.Error(w, "render error", http.StatusInternalServerError)
-	}
+	buf.WriteTo(w)
 }
 
 func (h *Handlers) renderPartial(w http.ResponseWriter, tmpl string, data any) {

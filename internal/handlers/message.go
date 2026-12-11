@@ -5,20 +5,25 @@ import (
 	"net/http"
 	"strconv"
 
-	maillib "github.com/lgforsberg/bifrost/mail"
 	"github.com/lgforsberg/bifrost-webmail/internal/sanitize"
+	maillib "github.com/lgforsberg/bifrost/mail"
 )
 
 type messageViewData struct {
-	Message *maillib.Message
-	Folder  string
-	Error   string
+	Message       *maillib.Message
+	Folder        string
+	FolderDisplay string
+	FolderPath    string
+	Error         string
 }
 
+// MessageView opens one message. An htmx request aimed at the reading pane
+// gets just that pane. Anything else gets the whole mail view with the
+// folder's list beside it, so a deep link or a reload looks the same as
+// clicking through.
 func (h *Handlers) MessageView(w http.ResponseWriter, r *http.Request) {
 	folder := r.PathValue("folder")
-	uidStr := r.PathValue("uid")
-	uid, err := strconv.ParseUint(uidStr, 10, 32)
+	uid, err := strconv.ParseUint(r.PathValue("uid"), 10, 32)
 	if err != nil {
 		http.Error(w, "invalid uid", http.StatusBadRequest)
 		return
@@ -26,34 +31,46 @@ func (h *Handlers) MessageView(w http.ResponseWriter, r *http.Request) {
 
 	sess := sessionFromContext(r.Context())
 	acct := &sess.Accounts[sess.ActiveIdx]
+	paneOnly := htmxTarget(r) == targetReader
+
+	reader := &messageViewData{Folder: folder, FolderDisplay: folderDisplay(folder), FolderPath: folderPath(folder)}
+	view := &mailViewData{Reader: reader}
+	if !paneOnly {
+		view.List = &inboxData{Folder: folder, FolderDisplay: reader.FolderDisplay, FolderPath: reader.FolderPath, Page: 1}
+	}
+	title := "Message"
 
 	client, err := h.imapClient(r.Context(), acct)
 	if err != nil {
-		data := h.page(r, "Message", "", &messageViewData{Error: "Could not connect to mail server"})
-		h.render(w, r, "message.html", data)
+		reader.Error = "Could not connect to mail server"
+		if view.List != nil {
+			view.List.Error = reader.Error
+		}
+	} else {
+		defer client.Close()
+		if msg, err := client.FetchMessage(r.Context(), folder, uint32(uid), false); err != nil {
+			reader.Error = fmt.Sprintf("Could not load message: %v", err)
+		} else {
+			msg.Folder = folder
+			if msg.HTMLBody != "" {
+				msg.HTMLBody = sanitize.HTML(msg.HTMLBody)
+				msg.HTMLBody = sanitize.ProxifyImages(msg.HTMLBody, "/proxy/image")
+			}
+			reader.Message = msg
+			title = msg.Subject
+		}
+		// Load the list after the message so the row already shows as read.
+		if view.List != nil {
+			h.loadList(r.Context(), client, view.List, uint32(uid))
+		}
+	}
+
+	data := h.page(r, title, folderNav(folder), view)
+	if paneOnly {
+		h.renderBlocks(w, "mail.html", data, "htmx-title", "reader")
 		return
 	}
-	defer client.Close()
-
-	msg, err := client.FetchMessage(r.Context(), folder, uint32(uid), false)
-	if err != nil {
-		data := h.page(r, "Message", "", &messageViewData{Error: fmt.Sprintf("Could not load message: %v", err)})
-		h.render(w, r, "message.html", data)
-		return
-	}
-
-	msg.Folder = folder
-
-	if msg.HTMLBody != "" {
-		msg.HTMLBody = sanitize.HTML(msg.HTMLBody)
-		msg.HTMLBody = sanitize.ProxifyImages(msg.HTMLBody, "/proxy/image")
-	}
-
-	data := h.page(r, msg.Subject, "", &messageViewData{
-		Message: msg,
-		Folder:  folder,
-	})
-	h.render(w, r, "message.html", data)
+	h.render(w, r, "mail.html", data)
 }
 
 func (h *Handlers) MarkRead(w http.ResponseWriter, r *http.Request) {
@@ -116,11 +133,7 @@ func (h *Handlers) flagAction(w http.ResponseWriter, r *http.Request, action fun
 		return
 	}
 
-	redirect := "/inbox"
-	if folder != "INBOX" {
-		redirect = "/folder/" + folder
-	}
-	w.Header().Set("HX-Redirect", redirect)
+	w.Header().Set("HX-Redirect", folderPath(folder))
 	w.WriteHeader(http.StatusOK)
 }
 

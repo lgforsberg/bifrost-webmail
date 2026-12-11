@@ -22,6 +22,7 @@ type Server struct {
 	auth       *auth.Auth
 	logger     *slog.Logger
 	pages      map[string]*template.Template
+	assets     *assets
 	modules    *module.Registry
 	templateFS embed.FS
 	staticFS   embed.FS
@@ -40,6 +41,10 @@ func New(cfg *config.Config, store *session.Store, logger *slog.Logger, template
 		staticFS:   staticFS,
 	}
 
+	var err error
+	if s.assets, err = newAssets(staticFS); err != nil {
+		panic("fingerprinting static assets: " + err.Error())
+	}
 	s.loadTemplates()
 	s.modules.SetAPI(s)
 	return s
@@ -79,9 +84,7 @@ func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 
 	// Static assets
-	staticSub, _ := fs.Sub(s.staticFS, "static")
-	fileServer := http.FileServer(http.FS(staticSub))
-	mux.Handle("GET /static/", http.StripPrefix("/static/", cacheControl(fileServer)))
+	mux.Handle("GET /static/", http.StripPrefix("/static/", s.assets))
 
 	// Auth routes (no session required)
 	h := handlers.New(s.cfg, s.store, s.auth, s.pages, s.modules, s.logger)
@@ -145,6 +148,7 @@ func (s *Server) Handler() http.Handler {
 
 func (s *Server) loadTemplates() {
 	funcMap := template.FuncMap{
+		"asset": s.assets.assetURL,
 		"hasFlag": func(flags []string, flag string) bool {
 			for _, f := range flags {
 				if strings.EqualFold(f, flag) {
@@ -261,13 +265,6 @@ func (s *Server) requestLog(next http.Handler) http.Handler {
 			return
 		}
 		s.logger.Debug("request", "method", r.Method, "path", r.URL.Path)
-		next.ServeHTTP(w, r)
-	})
-}
-
-func cacheControl(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
 		next.ServeHTTP(w, r)
 	})
 }
