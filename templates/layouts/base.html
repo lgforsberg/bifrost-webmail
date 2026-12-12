@@ -19,6 +19,10 @@
   <script src="{{asset "js/panes.js"}}"></script>
   <script>
     (function() {
+      var width = localStorage.getItem('webmail-list-width');
+      if (width) {
+        document.documentElement.style.setProperty('--list-width', width + 'px');
+      }
       var saved = localStorage.getItem('webmail-theme');
       if (saved) {
         document.documentElement.setAttribute('data-theme', saved);
@@ -50,7 +54,7 @@
   <a href="#main-content" class="skip-link">Skip to content</a>
   {{if .Session}}
   <div class="app-shell">
-    {{template "accountbar.html" .}}
+    {{if gt (len .Session.Accounts) 1}}{{template "accountbar.html" .}}{{end}}
     <div class="app-main">
       {{template "sidebar.html" .}}
       <main class="content" id="main-content">

@@ -4,7 +4,8 @@
   CSS decides the arrangement. When the content area is wide enough the panes
   sit side by side; otherwise only one shows at a time, the reader whenever it
   holds a message. Clicking a row swaps just the reader (#reader-pane), and
-  "Load more" swaps just its own placeholder (#list-more).
+  "Load more" swaps just its own placeholder (#list-more). The separator
+  between the panes resizes the list (static/js/panes.js).
 
   Every block receives the root pageData, so $.CSRFToken works everywhere.
 */}}
@@ -14,6 +15,8 @@
   <section class="list-pane" aria-label="Messages">
     {{template "list" .}}
   </section>
+  <div class="pane-resizer" role="separator" aria-orientation="vertical" tabindex="0"
+       aria-label="Resize message list" title="Drag to resize. Double-click to reset."></div>
   <section class="reader-pane" id="reader-pane" aria-label="Message" aria-live="polite">
     {{template "reader" .}}
   </section>

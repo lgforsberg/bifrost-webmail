@@ -44,18 +44,47 @@
   justify-content: center;
 }
 
+.pane-resizer {
+  display: none;
+}
+
 @media (max-width: 768px) {
   .content {
     --pane-padding: 1rem;
   }
 }
 
-/* Wide: list and reader side by side. */
+/*
+ * Wide: list and reader side by side. --list-width is the width the user
+ * dragged to (set on :root by panes.js and restored in base.html). The
+ * clamp keeps the list and the reader usable whatever it says.
+ */
 @container content (min-width: 60rem) {
   .mail-view {
     display: grid;
-    grid-template-columns: minmax(20rem, 26rem) minmax(0, 1fr);
+    grid-template-columns:
+      clamp(18rem, var(--list-width, 40%), calc(100% - 30rem))
+      auto
+      minmax(0, 1fr);
     height: 100%;
+  }
+
+  .pane-resizer {
+    display: block;
+    width: 9px;
+    margin-inline: -4px;
+    z-index: 1;
+    cursor: col-resize;
+    touch-action: none;
+    background: linear-gradient(var(--border-subtle), var(--border-subtle)) center / 1px 100% no-repeat;
+    transition: background-size var(--transition-fast);
+  }
+  .pane-resizer:hover,
+  .pane-resizer:focus-visible,
+  .is-resizing .pane-resizer {
+    background-image: linear-gradient(var(--accent), var(--accent));
+    background-size: 3px 100%;
+    outline: none;
   }
 
   .list-pane,
@@ -69,13 +98,21 @@
 
   .list-pane {
     padding-inline: 0.5rem;
-    border-right: 1px solid var(--border-subtle);
   }
   .list-pane .inbox-view {
     max-width: none;
   }
   .list-pane .inbox-header {
     padding-inline: 0.75rem;
+  }
+
+  /* While dragging, the reader's iframe must not swallow the pointer. */
+  .is-resizing {
+    cursor: col-resize;
+    user-select: none;
+  }
+  .is-resizing iframe {
+    pointer-events: none;
   }
 
   /* Both panes are on screen, so "back to the list" has nowhere to go. */

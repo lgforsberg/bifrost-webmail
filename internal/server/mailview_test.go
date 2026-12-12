@@ -34,6 +34,9 @@ func TestMailView(t *testing.T) {
 	t.Run("folder page has both panes and an empty reader", func(t *testing.T) {
 		body := c.get(t, "/inbox", "")
 		mustContain(t, body, `class="list-pane"`, `id="reader-pane"`, `class="reader-empty"`, `id="list-more"`)
+		// One account: no account bar; adding one moves to the sidebar.
+		mustContain(t, body, `class="pane-resizer"`, "Add account")
+		mustNotContain(t, body, `class="account-bar"`)
 		if n := strings.Count(body, `class="message-row`); n != 50 {
 			t.Errorf("rows = %d, want 50", n)
 		}
