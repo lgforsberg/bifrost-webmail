@@ -134,7 +134,7 @@ func TestAccountIsEncryptedAtRest(t *testing.T) {
 	sess, _ := s.Create(AccountSession{Email: "a@example.com", Password: "correct horse battery"})
 
 	var blob []byte
-	if err := s.db.QueryRow("SELECT account_encrypted FROM sessions WHERE id = ?", sess.ID).Scan(&blob); err != nil {
+	if err := s.db.QueryRow("SELECT account_encrypted FROM sessions WHERE id = ?", s.ref(sess.ID)).Scan(&blob); err != nil {
 		t.Fatal(err)
 	}
 	if strings.Contains(string(blob), "correct horse") || strings.Contains(string(blob), "a@example.com") {
@@ -143,5 +143,119 @@ func TestAccountIsEncryptedAtRest(t *testing.T) {
 	got, err := s.Get(sess.ID)
 	if err != nil || got == nil || got.Account.Password != "correct horse battery" {
 		t.Errorf("round trip failed: %v", err)
+	}
+}
+
+// What signs someone in is in their browser and nowhere else: the database
+// holds neither a session's ID nor its CSRF token.
+func TestSessionIDAndCSRFTokenAreNotStored(t *testing.T) {
+	s := newTestStore(t)
+	single, err := s.Create(AccountSession{Email: "a@example.com"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if single.ID == "" || single.CSRFToken == "" || single.CSRFToken == single.ID {
+		t.Fatalf("session %+v", single)
+	}
+
+	rows, err := s.db.Query(`SELECT id, csrf_token FROM sessions`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	n := 0
+	for rows.Next() {
+		var id, csrf string
+		if err := rows.Scan(&id, &csrf); err != nil {
+			t.Fatal(err)
+		}
+		n++
+		if id == single.ID || strings.Contains(id, single.ID) || csrf != "" {
+			t.Errorf("stored id %q csrf %q for session %q", id, csrf, single.ID)
+		}
+	}
+	if n != 1 {
+		t.Fatalf("%d rows, want 1", n)
+	}
+
+	// The same session, found by its ID, has the same token every time.
+	got, err := s.Get(single.ID)
+	if err != nil || got == nil || got.CSRFToken != single.CSRFToken || got.ID != single.ID {
+		t.Fatalf("Get: %+v, %v", got, err)
+	}
+	many, err := s.GetMultiple([]string{single.ID})
+	if err != nil || len(many) != 1 || many[0].CSRFToken != single.CSRFToken || many[0].ID != single.ID {
+		t.Fatalf("GetMultiple: %+v, %v", many, err)
+	}
+	// What is in the database does not work as an ID.
+	var ref string
+	if err := s.db.QueryRow(`SELECT id FROM sessions`).Scan(&ref); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := s.Get(ref); got != nil {
+		t.Error("the stored name of a session works as its ID")
+	}
+
+	// Preferences, last-seen and removal all find it by its ID.
+	if err := s.SetPreference(single.ID, "a@example.com", "k", "v"); err != nil {
+		t.Fatal(err)
+	}
+	if v, _ := s.GetPreference(single.ID, "a@example.com", "k"); v != "v" {
+		t.Errorf("preference %q", v)
+	}
+	if err := s.Touch(single.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Delete(single.ID); err != nil {
+		t.Fatal(err)
+	}
+	if n, _ := s.Count(); n != 0 {
+		t.Errorf("%d sessions after Delete", n)
+	}
+}
+
+// Sessions stored the old way, under their own ID, are removed when the
+// store is opened; settings that belong to a mail account stay.
+func TestSessionsStoredTheOldWayAreRemoved(t *testing.T) {
+	path := t.TempDir() + "/sessions.db"
+	s, err := NewStore(path, [32]byte{7}, 7, 30)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetAccountSetting("a@example.com", "display_name", "A"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.Exec(`INSERT INTO sessions (id, account_encrypted, csrf_token, created_at, last_seen)
+		VALUES ('rawid', x'00', 'rawcsrf', '2026-12-30T00:00:00Z', '2026-12-30T00:00:00Z')`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.Exec(`PRAGMA user_version = 0`); err != nil {
+		t.Fatal(err)
+	}
+	s.Close()
+
+	s, err = NewStore(path, [32]byte{7}, 7, 30)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if n, _ := s.Count(); n != 0 {
+		t.Errorf("%d sessions survived, want 0", n)
+	}
+	if v, _ := s.AccountSetting("a@example.com", "display_name"); v != "A" {
+		t.Errorf("account setting %q, want it kept", v)
+	}
+
+	// And only once: sessions made since are kept on the next start.
+	if _, err := s.Create(AccountSession{Email: "a@example.com"}); err != nil {
+		t.Fatal(err)
+	}
+	s.Close()
+	s, err = NewStore(path, [32]byte{7}, 7, 30)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n, _ := s.Count(); n != 1 {
+		t.Errorf("%d sessions after a second start, want 1", n)
 	}
 }

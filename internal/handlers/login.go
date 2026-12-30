@@ -113,12 +113,24 @@ func (h *Handlers) LoginSubmit(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handlers) Logout(w http.ResponseWriter, r *http.Request) {
+	failed := false
 	for _, id := range getSessionIDs(r) {
-		if err := h.store.Delete(id); err != nil {
-			// The cookie goes either way, but a session that could not be
-			// removed is still valid for whoever holds its ID.
-			h.logger.Error("sign-out could not delete a session", "err", err)
+		err := h.store.Delete(id)
+		if err != nil {
+			// Once more: a busy database is the usual reason.
+			err = h.store.Delete(id)
 		}
+		if err != nil {
+			h.logger.Error("sign-out could not delete a session", "err", err)
+			failed = true
+		}
+	}
+	if failed {
+		// The cookie stays: a session that could not be removed is still
+		// good for whoever holds its ID, and saying "signed out" over it
+		// would be untrue. The person can see that and try again.
+		http.Error(w, "Signing out did not complete. Please go back and try again.", http.StatusServiceUnavailable)
+		return
 	}
 	clearSessionsCookie(w, r)
 	http.Redirect(w, r, "/login", http.StatusSeeOther)

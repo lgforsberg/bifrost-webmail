@@ -1,7 +1,9 @@
 package session
 
 import (
+	"crypto/hmac"
 	"crypto/rand"
+	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
@@ -116,7 +118,36 @@ func checkPragmas(db *sql.DB) error {
 	return nil
 }
 
+// schemaVersion is bumped when stored sessions stop being readable.
+//
+//	1: sessions are stored under a keyed hash of their ID, and the CSRF
+//	   token is derived from the ID instead of being stored. Sessions from
+//	   before are removed, so everyone signs in once more.
+const schemaVersion = 1
+
 func migrate(db *sql.DB) error {
+	if err := createTables(db); err != nil {
+		return err
+	}
+	var version int
+	if err := db.QueryRow("PRAGMA user_version").Scan(&version); err != nil {
+		return fmt.Errorf("reading the session db version: %w", err)
+	}
+	if version >= schemaVersion {
+		return nil
+	}
+	// Rows written before version 1 are keyed by the session ID itself:
+	// anyone who could read the file could use them. They are not kept.
+	if _, err := db.Exec(`DELETE FROM preferences; DELETE FROM sessions;`); err != nil {
+		return fmt.Errorf("removing sessions stored the old way: %w", err)
+	}
+	if _, err := db.Exec(fmt.Sprintf("PRAGMA user_version = %d", schemaVersion)); err != nil {
+		return fmt.Errorf("recording the session db version: %w", err)
+	}
+	return nil
+}
+
+func createTables(db *sql.DB) error {
 	_, err := db.Exec(`
 		CREATE TABLE IF NOT EXISTS sessions (
 			id TEXT PRIMARY KEY,
@@ -152,11 +183,6 @@ func (s *Store) Create(acct AccountSession) (*SingleSession, error) {
 	if err != nil {
 		return nil, err
 	}
-	csrf, err := generateToken()
-	if err != nil {
-		return nil, err
-	}
-
 	encrypted, err := s.encryptAccount(acct)
 	if err != nil {
 		return nil, err
@@ -166,7 +192,7 @@ func (s *Store) Create(acct AccountSession) (*SingleSession, error) {
 	_, err = s.db.Exec(
 		`INSERT INTO sessions (id, account_encrypted, csrf_token, created_at, last_seen)
 		 VALUES (?, ?, ?, ?, ?)`,
-		id, encrypted, csrf, now.Format(time.RFC3339), now.Format(time.RFC3339),
+		s.ref(id), encrypted, "", now.Format(time.RFC3339), now.Format(time.RFC3339),
 	)
 	if err != nil {
 		return nil, fmt.Errorf("inserting session: %w", err)
@@ -175,24 +201,40 @@ func (s *Store) Create(acct AccountSession) (*SingleSession, error) {
 	return &SingleSession{
 		ID:        id,
 		Account:   acct,
-		CSRFToken: csrf,
+		CSRFToken: s.csrfFor(id),
 		CreatedAt: now,
 		LastSeen:  now,
 	}, nil
+}
+
+// ref is the name a session is stored under: a keyed hash of its ID. The
+// ID itself is only ever in the browser's cookie, so a copy of the
+// database (a backup, a stray file) holds nothing that signs anyone in.
+func (s *Store) ref(id string) string {
+	mac := hmac.New(sha256.New, s.key[:])
+	mac.Write([]byte("session\n" + id))
+	return hex.EncodeToString(mac.Sum(nil))
+}
+
+// csrfFor is a session's CSRF token, derived from its ID, so that it too
+// is in no file.
+func (s *Store) csrfFor(id string) string {
+	mac := hmac.New(sha256.New, s.key[:])
+	mac.Write([]byte("csrf\n" + id))
+	return hex.EncodeToString(mac.Sum(nil))
 }
 
 // Get retrieves a single session by ID, returning nil if expired or not found.
 func (s *Store) Get(id string) (*SingleSession, error) {
 	var (
 		encrypted  []byte
-		csrfToken  string
 		createdStr string
 		lastStr    string
 	)
 	err := s.db.QueryRow(
-		`SELECT account_encrypted, csrf_token, created_at, last_seen
-		 FROM sessions WHERE id = ?`, id,
-	).Scan(&encrypted, &csrfToken, &createdStr, &lastStr)
+		`SELECT account_encrypted, created_at, last_seen
+		 FROM sessions WHERE id = ?`, s.ref(id),
+	).Scan(&encrypted, &createdStr, &lastStr)
 	if err == sql.ErrNoRows {
 		return nil, nil
 	}
@@ -220,7 +262,7 @@ func (s *Store) Get(id string) (*SingleSession, error) {
 	return &SingleSession{
 		ID:        id,
 		Account:   *acct,
-		CSRFToken: csrfToken,
+		CSRFToken: s.csrfFor(id),
 		CreatedAt: created,
 		LastSeen:  lastSeen,
 	}, nil
@@ -252,12 +294,16 @@ func (s *Store) GetMultiple(ids []string) ([]*SingleSession, error) {
 
 	placeholders := make([]string, len(ids))
 	args := make([]any, len(ids))
+	// Rows are stored under a hash of the ID; idOf leads back from one.
+	idOf := make(map[string]string, len(ids))
 	for i, id := range ids {
 		placeholders[i] = "?"
-		args[i] = id
+		ref := s.ref(id)
+		args[i] = ref
+		idOf[ref] = id
 	}
 
-	query := `SELECT id, account_encrypted, csrf_token, created_at, last_seen
+	query := `SELECT id, account_encrypted, created_at, last_seen
 	          FROM sessions WHERE id IN (` + strings.Join(placeholders, ",") + `)`
 
 	rows, err := s.db.Query(query, args...)
@@ -275,13 +321,16 @@ func (s *Store) GetMultiple(ids []string) ([]*SingleSession, error) {
 
 	for rows.Next() {
 		var (
-			rowID      string
+			rowRef     string
 			encrypted  []byte
-			csrfToken  string
 			createdStr string
 			lastStr    string
 		)
-		if err := rows.Scan(&rowID, &encrypted, &csrfToken, &createdStr, &lastStr); err != nil {
+		if err := rows.Scan(&rowRef, &encrypted, &createdStr, &lastStr); err != nil {
+			continue
+		}
+		rowID, ok := idOf[rowRef]
+		if !ok {
 			continue
 		}
 
@@ -301,7 +350,7 @@ func (s *Store) GetMultiple(ids []string) ([]*SingleSession, error) {
 		byID[rowID] = &SingleSession{
 			ID:        rowID,
 			Account:   *acct,
-			CSRFToken: csrfToken,
+			CSRFToken: s.csrfFor(rowID),
 			CreatedAt: created,
 			LastSeen:  lastSeen,
 		}
@@ -329,7 +378,7 @@ func (s *Store) GetMultiple(ids []string) ([]*SingleSession, error) {
 func (s *Store) Touch(id string) error {
 	_, err := s.db.Exec(
 		`UPDATE sessions SET last_seen = ? WHERE id = ?`,
-		time.Now().UTC().Format(time.RFC3339), id,
+		time.Now().UTC().Format(time.RFC3339), s.ref(id),
 	)
 	return err
 }
@@ -347,7 +396,7 @@ func (s *Store) TouchMultiple(ids []string) error {
 	args := []any{time.Now().UTC().Format(time.RFC3339)}
 	for i, id := range ids {
 		placeholders[i] = "?"
-		args = append(args, id)
+		args = append(args, s.ref(id))
 	}
 
 	_, err := s.db.Exec(
@@ -358,7 +407,7 @@ func (s *Store) TouchMultiple(ids []string) error {
 }
 
 func (s *Store) Delete(id string) error {
-	_, err := s.db.Exec(`DELETE FROM sessions WHERE id = ?`, id)
+	_, err := s.db.Exec(`DELETE FROM sessions WHERE id = ?`, s.ref(id))
 	return err
 }
 
@@ -378,7 +427,7 @@ func (s *Store) SetPreference(sessionID, email, key, value string) error {
 	_, err := s.db.Exec(
 		`INSERT OR REPLACE INTO preferences (session_id, account_email, key, value)
 		 VALUES (?, ?, ?, ?)`,
-		sessionID, email, key, value,
+		s.ref(sessionID), email, key, value,
 	)
 	return err
 }
@@ -388,7 +437,7 @@ func (s *Store) GetPreference(sessionID, email, key string) (string, error) {
 	var value string
 	err := s.db.QueryRow(
 		`SELECT value FROM preferences WHERE session_id = ? AND account_email = ? AND key = ?`,
-		sessionID, email, key,
+		s.ref(sessionID), email, key,
 	).Scan(&value)
 	if err == sql.ErrNoRows {
 		return "", nil

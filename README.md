@@ -39,7 +39,7 @@ templates/
   pages/             — mail (list + reader), compose, search, settings, login, approvals
 static/
   css/               — Open Props tokens, layout, components, theme, mail view
-  js/                — htmx, Alpine.js, htmx SSE extension, Tiptap bundle, pane sync
+  js/                — htmx, Alpine.js, Tiptap bundle, and the page scripts
   img/               — Bifrost logo
 deploy/              — systemd unit, Nginx config, production config template
 scripts/             — Tiptap bundler
@@ -77,7 +77,7 @@ scripts/             — Tiptap bundler
 | Settings | Your name, as recipients see it in From. Kept per mail address on the server, so it follows the account across browsers. |
 | Keyboard shortcuts | `j`/`k` navigate, `Enter` open, `x` select, `Esc` clear selection, `g`+`i`/`d`/`s`/`a`/`j`/`t` go to Inbox/Drafts/Sent/Archive/Junk/Trash, `c` compose, `r` reply, `a` reply all, `f` forward, `e` archive, `v` move, `#` delete (on the selection when there is one, otherwise the open message), `?` all shortcuts |
 | Dark/light mode | OS preference as default, manual toggle, `localStorage` persistence, no FOUC |
-| Sessions | Per-account independent sessions in SQLite (WAL, checked at startup) with NaCl secretbox credential encryption. Only the account in use is kept alive. A session for a server the installation no longer signs people in to ends on its next request. If the session store cannot be read the answer is 503, not the login page. |
+| Sessions | Per-account independent sessions in SQLite (WAL, checked at startup) with NaCl secretbox credential encryption. A session is stored under a keyed hash of its ID and its CSRF token is derived from the ID, so the database file holds nothing that signs anyone in. Only the account in use is kept alive. A session for a server the installation no longer signs people in to ends on its next request. If the session store cannot be read the answer is 503, not the login page. |
 | Static assets | Embedded in the binary. Templates link them with `{{asset "css/base.css"}}`, which appends a content hash (`?v=…`); hashed URLs are cached for a year, anything else revalidates by ETag. A deploy reaches browsers on the next page load. |
 | Security | CSRF tokens per active session; sign-in and sign-out accept requests from the webmail's own pages only (`Sec-Fetch-Site` / `Origin`). Login rate limiting per client address. The application sends its own security headers (CSP, `nosniff`, `X-Frame-Options`, `Referrer-Policy`) and `Cache-Control: no-store` on everything behind the login, and keeps no pages in `localStorage`. Request bodies are capped before anything reads them: 1 MB, and 29 MB for Compose. `X-Real-IP`, `X-Forwarded-For` and `X-Forwarded-Proto` are believed only from this machine or `trusted_proxies`. The image proxy fetches only addresses the webmail signed for the session that opened the message, only from public addresses (checked at connect time, so DNS and redirects can't reach internal services), and passes on images only, never SVG, with `nosniff` and a sandboxing CSP. |
 
