@@ -114,9 +114,11 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /proxy/image/{sig}", s.requireAuth(h.ImageProxy))
 
 	// Attachment download
-	mux.HandleFunc("GET /attachment/{folder}/{uid}/{filename}", s.requireAuth(h.DownloadAttachment))
+	// By position in the message; the trailing name is for the browser.
+	mux.HandleFunc("GET /attachment/{folder}/{uid}/{index}/{filename}", s.requireAuth(h.DownloadAttachment))
+	mux.HandleFunc("GET /attachment/{folder}/{uid}/{index}", s.requireAuth(h.DownloadAttachment))
 
-	return s.recoverMiddleware(s.securityHeaders(s.requestLog(mux)))
+	return s.recoverMiddleware(s.securityHeaders(s.requestLog(limitBody(mux))))
 }
 
 func (s *Server) loadTemplates() {
@@ -262,6 +264,27 @@ func (s *Server) securityHeaders(next http.Handler) http.Handler {
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("X-Frame-Options", "DENY")
 		h.Set("Referrer-Policy", "strict-origin-when-cross-origin")
+		next.ServeHTTP(w, r)
+	})
+}
+
+// maxFormBytes is the most any request may send, Compose aside: every other
+// form is a handful of short fields.
+const maxFormBytes = 1 << 20
+
+// limitBody caps what a request may send before anything reads it. The CSRF
+// check reads the form to find its token, and would otherwise take in a
+// body of any size on the way; Compose, which carries attachments, gets the
+// room it needs and nothing else does.
+func limitBody(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Body != nil && r.Body != http.NoBody {
+			limit := int64(maxFormBytes)
+			if r.URL.Path == "/compose/send" || r.URL.Path == "/compose/draft" {
+				limit = handlers.MaxComposeBytes
+			}
+			r.Body = http.MaxBytesReader(w, r.Body, limit)
+		}
 		next.ServeHTTP(w, r)
 	})
 }

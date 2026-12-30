@@ -120,7 +120,7 @@ func TestMessageZeroIsRefused(t *testing.T) {
 	c.post(t, "/message/INBOX/0/read", nil, http.StatusBadRequest)
 	c.post(t, "/message/INBOX/0/unread", nil, http.StatusBadRequest)
 	c.post(t, "/approvals/approve", url.Values{"uid": {"0"}}, http.StatusBadRequest)
-	c.post(t, "/approvals/reject", url.Values{"uid": {"0"}, "folder": {"Drafts"}}, http.StatusBadRequest)
+	c.post(t, "/approvals/reject", url.Values{"uid": {"0"}}, http.StatusBadRequest)
 	c.move(t, url.Values{"folder": {"INBOX"}, "uids": {"0"}, "role": {"trash"}}, http.StatusBadRequest)
 
 	// The single-message routes that Move to… replaced are gone.
@@ -128,16 +128,6 @@ func TestMessageZeroIsRefused(t *testing.T) {
 		c.post(t, path, url.Values{"target": {"Family"}}, http.StatusNotFound)
 	}
 	mustContain(t, c.get(t, "/inbox", ""), `data-uid="5"`)
-}
-
-// Rejecting a draft that waits for approval moves it to Trash.
-func TestRejectMovesDraftToTrash(t *testing.T) {
-	c := newTestWebmail(t)
-	c.move(t, url.Values{"folder": {"INBOX"}, "uids": {"11"}, "target": {"Drafts"}}, http.StatusOK)
-
-	c.post(t, "/approvals/reject", url.Values{"uid": {"1"}, "folder": {"Drafts"}}, http.StatusOK)
-	mustNotContain(t, c.get(t, "/drafts", ""), "Message 11")
-	mustContain(t, c.get(t, "/trash", ""), "Message 11")
 }
 
 func TestMoveMessages(t *testing.T) {

@@ -1,11 +1,6 @@
 package handlers
 
-import (
-	"strings"
-	"time"
-
-	maillib "github.com/lgforsberg/bifrost/mail"
-)
+import "time"
 
 func formatDate(t time.Time) string {
 	now := time.Now()
@@ -21,21 +16,4 @@ func formatDate(t time.Time) string {
 	}
 
 	return t.Format("Jan 2, 2006")
-}
-
-func parseAddresses(raw string) []maillib.Address {
-	if raw == "" {
-		return nil
-	}
-
-	parts := strings.Split(raw, ",")
-	var addrs []maillib.Address
-	for _, p := range parts {
-		p = strings.TrimSpace(p)
-		if p == "" {
-			continue
-		}
-		addrs = append(addrs, maillib.Address{Address: p})
-	}
-	return addrs
 }

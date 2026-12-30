@@ -1,111 +1,85 @@
 {{define "page-content"}}
 {{with .Content}}
+{{/*
+  Compose. static/js/compose.js sends and saves the form and keeps the list
+  of attached files; static/js/editor.js is the editor. Send and Save draft
+  post the same fields to /compose/send and /compose/draft
+  (internal/handlers/compose.go) and get JSON back.
+*/}}
 <div class="compose-view">
   <div class="compose-header">
-    <h2>{{if .ReplyTo}}Reply{{else if .Forward}}Forward{{else}}Compose{{end}}</h2>
+    <h2>{{.Heading}}</h2>
   </div>
 
-  {{if .Error}}
-    <div class="alert alert-error">{{.Error}}</div>
-  {{end}}
+  {{if .Notice}}<div class="alert alert-error" role="alert">{{.Notice}}</div>{{end}}
+  {{if .Info}}<div class="alert alert-info" role="status">{{.Info}}</div>{{end}}
+  <div class="alert alert-error" id="compose-error" role="alert" tabindex="-1" hidden></div>
 
-  <form class="compose-form"
-        x-data="{ sending: false, saving: false, dirty: false }"
-        @input="dirty = true"
-        enctype="multipart/form-data">
+  <form class="compose-form" id="compose-form" method="post" action="/compose/send"
+        enctype="multipart/form-data" novalidate data-max-bytes="{{.MaxBytes}}">
+    <input type="hidden" name="_csrf" value="{{$.CSRFToken}}">
+    <input type="hidden" name="in_reply_to" value="{{.InReplyTo}}">
+    <input type="hidden" name="references" value="{{.References}}">
+    <input type="hidden" name="draft_uid" value="{{if .DraftUID}}{{.DraftUID}}{{end}}">
+    <input type="hidden" name="att_folder" value="{{.AttFolder}}">
+    <input type="hidden" name="att_uid" value="{{if .AttUID}}{{.AttUID}}{{end}}">
+
     <div class="form-field">
       <label for="to">To</label>
-      <input type="text" id="to" name="to" required
-             placeholder="recipient@example.com"
-             {{if .ReplyTo}}value="{{.ReplyTo.From.Address}}"{{else if .To}}value="{{.To}}"{{end}}>
+      <input type="text" id="to" name="to" value="{{.To}}" autocomplete="off" spellcheck="false"
+             placeholder="name@example.com, another@example.com" aria-describedby="to-error">
+      <p class="field-error" id="to-error" data-error-for="to" hidden></p>
     </div>
     <div class="form-field inline-fields">
       <div class="field-half">
         <label for="cc">Cc</label>
-        <input type="text" id="cc" name="cc" placeholder="Optional">
+        <input type="text" id="cc" name="cc" value="{{.Cc}}" autocomplete="off" spellcheck="false"
+               placeholder="Optional" aria-describedby="cc-error">
+        <p class="field-error" id="cc-error" data-error-for="cc" hidden></p>
       </div>
       <div class="field-half">
         <label for="bcc">Bcc</label>
-        <input type="text" id="bcc" name="bcc" placeholder="Optional">
+        <input type="text" id="bcc" name="bcc" value="{{.Bcc}}" autocomplete="off" spellcheck="false"
+               placeholder="Optional" aria-describedby="bcc-error">
+        <p class="field-error" id="bcc-error" data-error-for="bcc" hidden></p>
       </div>
     </div>
     <div class="form-field">
       <label for="subject">Subject</label>
-      <input type="text" id="subject" name="subject"
-             {{if .ReplyTo}}value="Re: {{.ReplyTo.Subject}}"{{end}}
-             {{if .Forward}}value="Fwd: {{.Forward.Subject}}"{{end}}
-             {{if and (not .ReplyTo) (not .Forward) .Subject}}value="{{.Subject}}"{{end}}>
+      <input type="text" id="subject" name="subject" value="{{.Subject}}">
     </div>
 
-    {{if .ReplyTo}}
-      <input type="hidden" name="in_reply_to" value="{{.ReplyTo.MessageID}}">
-    {{end}}
-    {{if .Draft}}
-      <input type="hidden" name="draft_uid" value="{{.DraftUID}}">
-      <input type="hidden" name="draft_folder" value="{{.DraftFolder}}">
-    {{end}}
-
     <div class="form-field compose-body-field">
+      {{/* editor.js replaces the textarea with the editor. The text is the
+           starting point; initial_html, when a draft had formatting, is
+           loaded in its place. */}}
       <div id="editor" class="compose-editor">
-        <textarea id="text_body" name="text_body" rows="16"
-                  placeholder="Write your message...">{{if .ReplyTo}}
-
----
-{{.ReplyTo.TextBody}}{{end}}{{if .Forward}}
-
---- Forwarded message ---
-{{.Forward.TextBody}}{{end}}{{if .Draft}}{{.Draft.TextBody}}{{end}}</textarea>
+        <textarea id="text_body" name="text_body" rows="16" aria-label="Message"
+                  placeholder="Write your message...">{{.Body}}</textarea>
         <input type="hidden" name="html_body" value="">
+        <textarea name="initial_html" hidden>{{.HTML}}</textarea>
       </div>
     </div>
 
-    <div class="compose-attachments" x-data="{ files: [] }">
-      <label class="attachment-drop"
-             @dragover.prevent="$el.classList.add('drag-over')"
-             @dragleave.prevent="$el.classList.remove('drag-over')"
-             @drop.prevent="$el.classList.remove('drag-over'); files = [...$refs.fileInput.files, ...$event.dataTransfer.files]; $refs.fileInput.files = $event.dataTransfer.files">
-        <input type="file" name="attachments" multiple x-ref="fileInput"
-               @change="files = Array.from($event.target.files)">
-        <span class="attachment-label">
-          <template x-if="files.length === 0">
-            <span>Drop files or click to attach</span>
-          </template>
-          <template x-if="files.length > 0">
-            <span x-text="files.length + ' file(s) selected'"></span>
-          </template>
-        </span>
+    <div class="compose-attachments">
+      <ul class="attachment-list attachment-carried" id="carried-attachments" aria-label="Attachments from the original"{{if not .Attachments}} hidden{{end}}>
+        {{range .Attachments}}
+        <li><label><input type="checkbox" name="att_keep" value="{{.Index}}" checked> <span class="attachment-name">{{.Filename}}</span> <span class="attachment-size">{{.Size}}</span></label></li>
+        {{end}}
+      </ul>
+      <label class="attachment-drop" id="attachment-drop">
+        <input type="file" id="attachment-input" name="attachments" multiple>
+        <span class="attachment-label">Drop files or click to attach</span>
       </label>
-      <template x-if="files.length > 0">
-        <ul class="attachment-list">
-          <template x-for="(f, i) in files" :key="i">
-            <li x-text="f.name + ' (' + (f.size / 1024).toFixed(1) + ' KB)'"></li>
-          </template>
-        </ul>
-      </template>
+      <ul class="attachment-list" id="picked-attachments" aria-label="Files to attach" hidden></ul>
+      <p class="field-error" data-error-for="attachments" hidden></p>
     </div>
 
     <div class="compose-actions">
-      <button type="button" class="btn btn-primary"
-              @click="sending = true"
-              hx-post="/compose/send"
-              hx-include="closest form"
-              hx-encoding="multipart/form-data"
-              hx-headers='{"X-CSRF-Token": "{{$.CSRFToken}}"}'
-              :disabled="sending">
-        <span x-text="sending ? 'Sending…' : 'Send'"></span>
-      </button>
-      <button type="button" class="btn btn-ghost"
-              @click="saving = true"
-              hx-post="/compose/draft"
-              hx-include="closest form"
-              hx-encoding="multipart/form-data"
-              hx-headers='{"X-CSRF-Token": "{{$.CSRFToken}}"}'
-              hx-on::after-request="saving = false; dirty = false"
-              :disabled="saving">
-        <span x-text="saving ? 'Saving…' : 'Save draft'"></span>
-      </button>
-      <a href="/inbox" class="btn btn-ghost"
-         @click="if (dirty && !confirm('Discard this message?')) $event.preventDefault()">Discard</a>
+      <button type="submit" class="btn btn-primary" id="compose-send">Send</button>
+      <button type="button" class="btn btn-ghost" id="compose-save">Save draft</button>
+      <a href="/inbox" class="btn btn-ghost" id="compose-discard">Discard</a>
+      <span class="compose-status" id="compose-status" role="status" aria-live="polite"></span>
     </div>
   </form>
 </div>

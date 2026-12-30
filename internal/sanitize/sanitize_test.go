@@ -99,3 +99,42 @@ func TestLinkifyTextLongBracketRun(t *testing.T) {
 		}
 	}
 }
+
+// A stored draft is shown inside the webmail's own page, so nothing in it
+// may load or run: only pictures carried in the HTML itself survive.
+func TestDraftHTML(t *testing.T) {
+	in := `<p onclick="x()">Hello <b>there</b></p>` +
+		`<style>p { background: url(https://tracker.example/s.png) }</style>` +
+		`<script>alert(1)</script>` +
+		`<img src="https://tracker.example/open.gif" alt="remote">` +
+		`<img src='/logout' alt="same site">` +
+		`<img src=//tracker.example/bare.gif alt="bare">` +
+		`<img srcset="https://tracker.example/2x.png 2x" alt="set">` +
+		`<table background="https://tracker.example/bg.png"><tr><td>cell</td></tr></table>` +
+		`<video poster="https://tracker.example/poster.png"></video>` +
+		`<img/src="/message/INBOX/5">` +
+		`<img alt="tight"src="https://tracker.example/tight.gif">` +
+		`<img alt='tight'src='/message/INBOX/6'>` +
+		`<img src="data:image/png;base64,AAAA" alt="carried">` +
+		`<img src="data:text/html;base64,AAAA" alt="not a picture">` +
+		`<a href="https://example.com/">link</a>`
+
+	got, dropped := DraftHTML(in)
+	if !dropped {
+		t.Error("DraftHTML did not say it took pictures out")
+	}
+	if _, dropped := DraftHTML(`<p>Hi <img src="data:image/png;base64,AAAA"></p>`); dropped {
+		t.Error("DraftHTML says it took something out of a draft that loads nothing")
+	}
+
+	for _, gone := range []string{"tracker.example", "/logout", "/message/INBOX", "<script", "<style", "onclick", "data:text/html", "srcset"} {
+		if strings.Contains(got, gone) {
+			t.Errorf("%q survived in %s", gone, got)
+		}
+	}
+	for _, kept := range []string{"Hello <b>there</b>", `src="data:image/png;base64,AAAA"`, `href="https://example.com/"`, "cell", `alt="tight"`} {
+		if !strings.Contains(got, kept) {
+			t.Errorf("%q is missing from %s", kept, got)
+		}
+	}
+}

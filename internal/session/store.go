@@ -135,6 +135,13 @@ func migrate(db *sql.DB) error {
 			PRIMARY KEY (session_id, account_email, key),
 			FOREIGN KEY (session_id) REFERENCES sessions(id) ON DELETE CASCADE
 		);
+
+		CREATE TABLE IF NOT EXISTS account_settings (
+			account_email TEXT NOT NULL,
+			key TEXT NOT NULL,
+			value TEXT NOT NULL,
+			PRIMARY KEY (account_email, key)
+		);
 	`)
 	return err
 }
@@ -387,6 +394,36 @@ func (s *Store) GetPreference(sessionID, email, key string) (string, error) {
 		return "", nil
 	}
 	return value, err
+}
+
+// AccountSetting returns a setting that belongs to a mail account rather
+// than to one sign-in, such as the name its mail is sent under. It outlives
+// sessions. A setting never made is "".
+func (s *Store) AccountSetting(email, key string) (string, error) {
+	var value string
+	err := s.db.QueryRow(
+		`SELECT value FROM account_settings WHERE account_email = ? AND key = ?`,
+		strings.ToLower(email), key,
+	).Scan(&value)
+	if err == sql.ErrNoRows {
+		return "", nil
+	}
+	return value, err
+}
+
+// SetAccountSetting stores a setting for a mail account; "" removes it.
+func (s *Store) SetAccountSetting(email, key, value string) error {
+	email = strings.ToLower(email)
+	if value == "" {
+		_, err := s.db.Exec(`DELETE FROM account_settings WHERE account_email = ? AND key = ?`, email, key)
+		return err
+	}
+	_, err := s.db.Exec(
+		`INSERT INTO account_settings (account_email, key, value) VALUES (?, ?, ?)
+		 ON CONFLICT (account_email, key) DO UPDATE SET value = excluded.value`,
+		email, key, value,
+	)
+	return err
 }
 
 func (s *Store) cleanupLoop() {

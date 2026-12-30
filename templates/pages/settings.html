@@ -11,6 +11,19 @@
       <span class="settings-label">Email</span>
       <span class="settings-value">{{$.Account.Email}}</span>
     </div>
+    <form method="POST" action="/settings" class="settings-row settings-form">
+      <input type="hidden" name="_csrf" value="{{$.CSRFToken}}">
+      <label class="settings-label" for="display_name">Your name</label>
+      <span class="settings-value">
+        <input type="text" id="display_name" name="display_name" maxlength="100" autocomplete="name"
+               value="{{with .Content}}{{.DisplayName}}{{end}}" placeholder="Shown to the people you write to">
+        <button type="submit" class="btn btn-ghost btn-sm">Save</button>
+      </span>
+    </form>
+    {{with .Content}}
+      {{if .Saved}}<p class="settings-description" role="status">Saved. New mail goes out under this name.</p>{{end}}
+      {{if .Error}}<div class="alert alert-error" role="alert">{{.Error}}</div>{{end}}
+    {{end}}
     <div class="settings-row">
       <span class="settings-label">IMAP</span>
       <span class="settings-value">{{$.Account.IMAPHost}}:{{$.Account.IMAPPort}}</span>

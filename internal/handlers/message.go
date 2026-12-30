@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"mime"
 	"net/http"
+	"strconv"
 
 	"github.com/lgforsberg/bifrost-webmail/internal/sanitize"
 	maillib "github.com/lgforsberg/bifrost/mail"
@@ -19,6 +20,11 @@ type messageViewData struct {
 	// ImagesShown says whether they were loaded (?images=1) or left out.
 	RemoteImages int
 	ImagesShown  bool
+	// IsDraft offers "Edit draft" in place of the reply actions.
+	IsDraft bool
+	// Attachments, in the order the message has them. That position is how
+	// a download asks for one.
+	Attachments []carriedAttachment
 }
 
 // MessageView opens one message. An htmx request aimed at the reading pane
@@ -80,6 +86,14 @@ func (h *Handlers) MessageView(w http.ResponseWriter, r *http.Request) {
 				msg.HTMLBody = messageFrame(msg.HTMLBody, r, reader.ImagesShown)
 			}
 			reader.Message = msg
+			// Edit draft is offered for a draft in the Drafts folder, which
+			// is the only place Compose opens one from.
+			if maillib.HasKeyword(msg.Flags, `\Draft`) {
+				if drafts, err := client.DraftsFolder(r.Context()); err == nil && sameFolder(drafts, folder) {
+					reader.IsDraft = true
+				}
+			}
+			reader.Attachments = carried(msg.Attachments)
 			title = msg.Subject
 		}
 		// Load the list after the message so the row already shows as read.
@@ -174,12 +188,15 @@ func (h *Handlers) flagAction(w http.ResponseWriter, r *http.Request, action fun
 	w.WriteHeader(http.StatusOK)
 }
 
+// DownloadAttachment sends one attachment of a message, found by its
+// position. The name in the address is for the browser and the person; two
+// attachments may share a name, and a sender may give none.
 func (h *Handlers) DownloadAttachment(w http.ResponseWriter, r *http.Request) {
 	folder := r.PathValue("folder")
-	filename := r.PathValue("filename")
 	uid, ok := parseUID(r.PathValue("uid"))
-	if !ok {
-		http.Error(w, "invalid uid", http.StatusBadRequest)
+	index, err := strconv.Atoi(r.PathValue("index"))
+	if !ok || err != nil || index < 0 {
+		http.Error(w, "no such attachment", http.StatusBadRequest)
 		return
 	}
 
@@ -193,21 +210,25 @@ func (h *Handlers) DownloadAttachment(w http.ResponseWriter, r *http.Request) {
 	}
 	defer client.Close()
 
+	// Peek: saving an attachment is not reading the message.
 	msg, err := client.FetchMessage(r.Context(), folder, uid, true)
 	if err != nil {
 		http.Error(w, "message not found", http.StatusNotFound)
 		return
 	}
-
-	for _, att := range msg.Attachments {
-		if att.Filename == filename {
-			w.Header().Set("Content-Type", att.ContentType)
-			w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": att.Filename}))
-			w.Header().Set("X-Content-Type-Options", "nosniff")
-			w.Write(att.Data)
-			return
-		}
+	if index >= len(msg.Attachments) {
+		http.Error(w, "attachment not found", http.StatusNotFound)
+		return
 	}
+	att := msg.Attachments[index]
 
-	http.Error(w, "attachment not found", http.StatusNotFound)
+	// Always a download, never something the browser opens in place: an
+	// attachment is the sender's file, and must not run as a page of this
+	// site.
+	w.Header().Set("Content-Type", "application/octet-stream")
+	w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": attachmentName(att, index)}))
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Content-Security-Policy", "default-src 'none'; sandbox")
+	w.Header().Set("Content-Length", strconv.Itoa(len(att.Data)))
+	w.Write(att.Data)
 }

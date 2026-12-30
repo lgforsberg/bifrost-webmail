@@ -72,6 +72,19 @@
     }, isError ? 6000 : 3500);
   }
 
+  // A page that sends the browser elsewhere leaves what it had to say here
+  // (Compose: "Message sent", and anything that went less than well). It is
+  // shown once, on the page that follows.
+  document.addEventListener('DOMContentLoaded', function() {
+    var flash = null;
+    try {
+      flash = JSON.parse(sessionStorage.getItem('webmail-flash') || 'null');
+      sessionStorage.removeItem('webmail-flash');
+    } catch (err) {}
+    if (!flash || !flash.messages) return;
+    flash.messages.forEach(function(m, i) { toast(m, flash.warn && i > 0); });
+  });
+
   // --- selection -----------------------------------------------------------
 
   function setChecked(row, on) {

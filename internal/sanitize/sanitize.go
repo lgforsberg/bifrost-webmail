@@ -102,6 +102,43 @@ func RemoteImages(s string, show bool, rewrite func(address string) string) (str
 	return s, found
 }
 
+// resourceAttrRe matches any src, background or poster attribute, wherever
+// an attribute can start: after whitespace, after "/" (<img/src=…>) or
+// straight after the quote that ends the one before (alt="x"src=…). Group 1
+// is what came before it, group 2 its value, quotes included.
+var resourceAttrRe = regexp.MustCompile(`(?i)([\s/"'])(?:src|background|poster)\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)`)
+
+// DraftHTML prepares a stored draft's HTML for the Compose editor, which is
+// part of the webmail's own page rather than a sandboxed frame. Besides the
+// usual cleaning, nothing in it may load: images and the like survive only
+// when the picture is carried in the HTML itself (a data: address). An
+// address on the web would tell someone the draft was opened, and one on
+// this site would be a request made as the person signed in. It also says
+// whether anything was taken out for that reason, so the person can be told.
+//
+// The editor does not rely on this: it keeps a picture only when its address
+// starts with "data:image/" (static/js/editor.js), whatever arrives here.
+func DraftHTML(s string) (string, bool) {
+	s = HTML(s)
+	s = styleRe.ReplaceAllString(s, "")
+	dropped := false
+	if srcsetRe.MatchString(s) {
+		s, dropped = srcsetRe.ReplaceAllString(s, ""), true
+	}
+	s = resourceAttrRe.ReplaceAllStringFunc(s, func(m string) string {
+		g := resourceAttrRe.FindStringSubmatch(m)
+		v := strings.Trim(g[2], `"'`)
+		if strings.HasPrefix(strings.ToLower(strings.TrimSpace(v)), "data:image/") {
+			return m
+		}
+		dropped = true
+		// What came before stays: it may be the quote closing another
+		// attribute.
+		return g[1]
+	})
+	return s, dropped
+}
+
 // PlainText converts plain text to safe HTML with link detection and whitespace preservation.
 func PlainText(text string) string {
 	escaped := strings.ReplaceAll(text, "&", "&amp;")

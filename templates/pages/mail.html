@@ -138,6 +138,15 @@
           </span>
         </div>
         {{end}}
+        {{/* Only on copies the account wrote itself: sent mail and drafts. */}}
+        {{if .Message.Bcc}}
+        <div class="meta-row">
+          <span class="meta-label">Bcc</span>
+          <span class="meta-value">
+            {{range $i, $bcc := .Message.Bcc}}{{if $i}}, {{end}}{{$bcc.Address}}{{end}}
+          </span>
+        </div>
+        {{end}}
         <div class="meta-row">
           <span class="meta-label">Date</span>
           <span class="meta-value">{{.Message.Date}}</span>
@@ -146,10 +155,15 @@
     </div>
 
     <div class="message-actions">
+      {{if .IsDraft}}
+      <a href="/compose?draft_uid={{.Message.UID}}"
+         class="btn btn-primary" data-shortcut="reply">Edit draft</a>
+      {{else}}
       <a href="/compose?reply_folder={{.Folder}}&reply_uid={{.Message.UID}}"
          class="btn btn-ghost" data-shortcut="reply">Reply</a>
       <a href="/compose?reply_folder={{.Folder}}&reply_uid={{.Message.UID}}&reply_all=true"
          class="btn btn-ghost" data-shortcut="reply-all">Reply All</a>
+      {{end}}
       <a href="/compose?forward_folder={{.Folder}}&forward_uid={{.Message.UID}}"
          class="btn btn-ghost" data-shortcut="forward">Forward</a>
       <button type="button" class="btn btn-ghost" data-action="archive" data-shortcut="archive">Archive</button>
@@ -177,11 +191,11 @@
       {{end}}
     </div>
 
-    {{if .Message.Attachments}}
+    {{if .Attachments}}
     <div class="message-attachments">
       <h3 class="attachments-title">Attachments</h3>
-      {{range .Message.Attachments}}
-      <a href="/attachment/{{folderURL $.Content.Reader.Folder}}/{{$.Content.Reader.Message.UID}}/{{folderURL .Filename}}" class="attachment-item" download>
+      {{range .Attachments}}
+      <a href="/attachment/{{folderURL $.Content.Reader.Folder}}/{{$.Content.Reader.Message.UID}}/{{.Index}}/{{folderURL .Filename}}" class="attachment-item" download="{{.Filename}}">
         <span class="attachment-name">{{.Filename}}</span>
         <span class="attachment-size">{{.Size}}</span>
       </a>

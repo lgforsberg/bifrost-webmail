@@ -72,6 +72,10 @@ type testWebmail struct {
 	client *http.Client
 	store  *session.Store
 	cfg    *config.Config
+	// mailbox is the signed-in account on the test IMAP server; outbox is
+	// what the test SMTP server was handed.
+	mailbox *imapmemserver.User
+	outbox  *outbox
 }
 
 func newTestWebmail(t *testing.T) *testWebmail {
@@ -84,7 +88,8 @@ func newTestWebmail(t *testing.T) *testWebmail {
 // config before the server is built.
 func newTestWebmailWith(t *testing.T, configure func(*config.Config)) *testWebmail {
 	t.Helper()
-	host, port := startIMAP(t, "lg@example.com", "secret")
+	host, port, user := startIMAPUser(t, "lg@example.com", "secret")
+	outbox, smtpPort := startSMTP(t)
 
 	store, err := session.NewStore(t.TempDir()+"/sessions.db", [32]byte{1}, 7, 30)
 	if err != nil {
@@ -95,7 +100,7 @@ func newTestWebmailWith(t *testing.T, configure func(*config.Config)) *testWebma
 	cfg := &config.Config{LoginRateLimit: 100}
 	cfg.Mail = config.MailConfig{
 		IMAPHost: host, IMAPPort: port, IMAPEncryption: "none",
-		SMTPHost: host, SMTPPort: 2525, SMTPEncryption: "none",
+		SMTPHost: host, SMTPPort: smtpPort, SMTPEncryption: "none",
 	}
 	if configure != nil {
 		configure(cfg)
@@ -107,7 +112,7 @@ func newTestWebmailWith(t *testing.T, configure func(*config.Config)) *testWebma
 	t.Cleanup(ts.Close)
 
 	jar, _ := cookiejar.New(nil)
-	c := &testWebmail{base: ts.URL, client: &http.Client{Jar: jar}, store: store, cfg: cfg}
+	c := &testWebmail{base: ts.URL, client: &http.Client{Jar: jar}, store: store, cfg: cfg, mailbox: user, outbox: outbox}
 
 	if !c.signIn(t, url.Values{"email": {"lg@example.com"}, "password": {"secret"}}) {
 		t.Fatal("login against the test IMAP server failed")
@@ -158,6 +163,14 @@ var stalwartFolders = []string{"Drafts", "Sent Items", "Deleted Items", "Junk Ma
 // Family holds the two messages in familyMessages.
 func startIMAP(t *testing.T, username, password string) (string, int) {
 	t.Helper()
+	host, port, _ := startIMAPUser(t, username, password)
+	return host, port
+}
+
+// startIMAPUser is startIMAP that also hands back the mailbox owner, for a
+// test that wants to put more mail in.
+func startIMAPUser(t *testing.T, username, password string) (string, int, *imapmemserver.User) {
+	t.Helper()
 	user := imapmemserver.NewUser(username, password)
 	for _, name := range append([]string{"INBOX"}, stalwartFolders...) {
 		if err := user.Create(name, nil); err != nil {
@@ -193,7 +206,7 @@ func startIMAP(t *testing.T, username, password string) (string, int) {
 	t.Cleanup(func() { _ = srv.Close() })
 
 	addr := ln.Addr().(*net.TCPAddr)
-	return addr.IP.String(), addr.Port
+	return addr.IP.String(), addr.Port, user
 }
 
 // familyMessages: UID 1 is plain text with a link in a sentence, UID 2 is

@@ -1,50 +1,92 @@
 {{define "page-content"}}
 {{with .Content}}
+{{/*
+  Drafts that wait for a person to approve them (the $PendingApproval
+  keyword). Everything approving would send is shown: the sender it names,
+  every recipient, blind copies included, every attachment, and the message
+  in the version its recipients will see (the formatted one when there is
+  one, in the same kind of frame messages are read in). Approve and Reject post the draft's
+  number and its Message-ID; the server acts only if that draft is still the
+  one shown (internal/handlers/draft.go) and answers with this list again.
+*/}}
 <div class="approvals-view">
   <div class="page-header">
-    <h2>Pending Approvals</h2>
-    <p class="page-subtitle">Drafts marked for review before sending</p>
+    <h2>Pending approvals</h2>
+    <p class="page-subtitle">Drafts written for you that wait for your go-ahead before they are sent</p>
   </div>
 
-  {{if not .Messages}}
+  {{if .Error}}<div class="alert alert-error" role="alert">{{.Error}}</div>{{end}}
+  {{if .Notice}}
+  <div class="alert {{if .NoticeError}}alert-error{{else}}alert-success{{end}}" role="{{if .NoticeError}}alert{{else}}status{{end}}">
+    {{.Notice}}
+    {{range .Warnings}}<br>{{.}}{{end}}
+  </div>
+  {{end}}
+
+  {{if not .Drafts}}
+    {{if not .Error}}
     <div class="empty-state">
       <p>No messages pending approval.</p>
     </div>
+    {{end}}
   {{else}}
-    <div class="message-list">
-      {{range .Messages}}
-      <div class="message-row approval-row">
-        <div class="message-meta">
-          <span class="message-to">
-            To: {{if .To}}{{(index .To 0).Address}}{{else}}(no recipient){{end}}
-          </span>
-          <span class="message-date">{{formatDate .Date}}</span>
+    <div class="approval-list">
+      {{range .Drafts}}
+      <article class="approval-card">
+        <h3 class="approval-subject">
+          <a href="/message/{{folderURL $.Content.Folder}}/{{.UID}}">{{if .Subject}}{{.Subject}}{{else}}(no subject){{end}}</a>
+          <span class="message-date">{{.Date}}</span>
+        </h3>
+        <dl class="approval-recipients">
+          {{if .From}}
+          <dt>From</dt>
+          <dd>{{.From}}{{if .FromOther}} <span class="field-error">This is not the address you are signed in with.</span>{{end}}</dd>
+          {{end}}
+          <dt>To</dt><dd>{{if .To}}{{.To}}{{else}}(nobody){{end}}</dd>
+          {{if .Cc}}<dt>Cc</dt><dd>{{.Cc}}</dd>{{end}}
+          {{if .Bcc}}<dt>Bcc</dt><dd>{{.Bcc}}</dd>{{end}}
+          {{if .Attachments}}
+          <dt>Attached</dt>
+          <dd>{{range $i, $a := .Attachments}}{{if $i}}, {{end}}{{$a.Filename}} ({{$a.Size}}){{end}}</dd>
+          {{end}}
+        </dl>
+        {{if .Frame}}
+        <div class="approval-body">
+          <iframe class="message-iframe" srcdoc="{{.Frame}}" sandbox="allow-same-origin"
+                  referrerpolicy="no-referrer" title="The message as it will be sent"></iframe>
         </div>
-        <div class="message-subject">
-          <a href="/message/{{$.Folder}}/{{.UID}}">{{if .Subject}}{{.Subject}}{{else}}(no subject){{end}}</a>
-        </div>
+        {{if .RemoteImages}}<p class="page-subtitle">Pictures this message loads from the web are not shown here.</p>{{end}}
+        {{else if .Text}}
+        <div class="approval-body approval-text">{{.Text}}{{if .TextCut}}…{{end}}</div>
+        {{if .TextCut}}<p class="page-subtitle">This is the start of a long message. Open it to read all of it.</p>{{end}}
+        {{end}}
+        {{if .NoRecipients}}
+        <p class="field-error">This draft is addressed to nobody. Use Edit to add a recipient.</p>
+        {{end}}
+        {{if .Unreadable}}
+        <p class="field-error">This draft could not be read in full, so it cannot be approved from here. Open it to see what it holds.</p>
+        {{end}}
         <div class="approval-actions">
-          <button class="btn btn-primary btn-sm"
-                  hx-post="/approvals/approve"
-                  hx-vals='{"uid": "{{.UID}}"}'
-                  hx-headers='{"X-CSRF-Token": "{{$.CSRFToken}}"}'
-                  hx-confirm="Send this message?">
-            Approve &amp; Send
-          </button>
-          <a href="/compose?draft_folder={{$.Folder}}&draft_uid={{.UID}}" class="btn btn-ghost btn-sm">
-            Edit
-          </a>
-          <button class="btn btn-ghost btn-sm btn-danger"
-                  hx-post="/approvals/reject"
-                  hx-vals='{"uid": "{{.UID}}", "folder": "{{$.Folder}}"}'
-                  hx-headers='{"X-CSRF-Token": "{{$.CSRFToken}}"}'
-                  hx-confirm="Reject this draft? It is moved to Trash.">
-            Reject
-          </button>
+          {{if not (or .Unreadable .NoRecipients)}}
+          <form hx-post="/approvals/approve" hx-target="#main-content" hx-swap="innerHTML"
+                hx-confirm="Send this message now?" hx-disabled-elt="find button">
+            <input type="hidden" name="uid" value="{{.UID}}">
+            <input type="hidden" name="message_id" value="{{.MessageID}}">
+            <button type="submit" class="btn btn-primary btn-sm">Approve &amp; send</button>
+          </form>
+          {{end}}
+          <a href="/compose?draft_uid={{.UID}}" class="btn btn-ghost btn-sm">Edit</a>
+          <form hx-post="/approvals/reject" hx-target="#main-content" hx-swap="innerHTML"
+                hx-confirm="Reject this draft? It is moved to Trash." hx-disabled-elt="find button">
+            <input type="hidden" name="uid" value="{{.UID}}">
+            <input type="hidden" name="message_id" value="{{.MessageID}}">
+            <button type="submit" class="btn btn-ghost btn-sm btn-danger">Reject</button>
+          </form>
         </div>
-      </div>
+      </article>
       {{end}}
     </div>
+    {{if .More}}<p class="page-subtitle">More drafts are waiting; they appear here as these are dealt with.</p>{{end}}
   {{end}}
 </div>
 {{end}}

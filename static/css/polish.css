@@ -295,3 +295,145 @@ kbd {
   padding: 0.25rem 0.625rem;
   font-size: var(--text-xs);
 }
+
+/* Form feedback: a mistake in one field, said next to it */
+.field-error {
+  margin-top: 0.25rem;
+  font-size: var(--text-sm);
+  color: var(--color-error);
+}
+[aria-invalid="true"] {
+  border-color: var(--color-error);
+}
+.alert-info {
+  background: color-mix(in srgb, var(--accent) 12%, var(--bg-surface));
+  color: var(--text-primary);
+}
+.alert-success {
+  background: color-mix(in srgb, var(--color-success) 15%, var(--bg-surface));
+  color: var(--color-success);
+}
+
+/* Compose: attached files, and what Save draft has to say */
+.attachment-list li {
+  display: flex;
+  align-items: baseline;
+  gap: 0.5rem;
+}
+.attachment-list label {
+  display: flex;
+  align-items: baseline;
+  gap: 0.5rem;
+  cursor: pointer;
+}
+.attachment-list .attachment-name {
+  overflow-wrap: anywhere;
+}
+.attachment-remove {
+  margin-left: auto;
+  min-width: 1.75rem;
+  min-height: 1.75rem;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: none;
+  color: var(--text-tertiary);
+  font-size: 1.125rem;
+  line-height: 1;
+  cursor: pointer;
+}
+.attachment-remove:hover,
+.attachment-remove:focus-visible {
+  color: var(--color-error);
+  background: color-mix(in srgb, var(--color-error) 12%, transparent);
+}
+.compose-actions {
+  align-items: center;
+  flex-wrap: wrap;
+}
+.compose-status {
+  font-size: var(--text-sm);
+  color: var(--text-tertiary);
+}
+.compose-status.is-warning {
+  color: var(--color-warning);
+}
+
+/* Approvals: everything a draft would send, before it is sent */
+.approval-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  max-width: 800px;
+}
+.approval-card {
+  padding: 0.875rem 1rem;
+  border: 1px solid var(--border-input);
+  border-radius: var(--radius-md);
+  background: var(--bg-surface);
+}
+.approval-subject {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 1rem;
+  font-size: var(--text-base);
+  margin-bottom: 0.5rem;
+}
+.approval-subject a {
+  color: inherit;
+  overflow-wrap: anywhere;
+}
+.approval-recipients {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 0.125rem 0.75rem;
+  font-size: var(--text-sm);
+  margin: 0 0 0.5rem;
+}
+.approval-recipients dt {
+  color: var(--text-tertiary);
+}
+.approval-recipients dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.approval-body {
+  margin: 0.75rem 0;
+  padding: 0.75rem;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  font-size: var(--text-sm);
+  max-height: 28rem;
+  overflow: auto;
+}
+.approval-body .message-iframe {
+  display: block;
+  width: 100%;
+  border: 0;
+  background: #fff;
+  /* The reader's frame starts tall; a card starts at a few lines and grows
+     to its message (panes.js sizes it). */
+  min-height: 4rem;
+}
+.approval-text {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.approval-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+/* Settings: the one editable row */
+.settings-form .settings-value {
+  display: flex;
+  gap: 0.5rem;
+  align-items: center;
+  flex: 1;
+}
+.settings-form input[type="text"] {
+  flex: 1;
+  min-width: 0;
+  max-width: 22rem;
+}
