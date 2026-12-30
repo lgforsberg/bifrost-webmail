@@ -22,7 +22,7 @@
       </div>
     {{else}}
       {{range .Messages}}
-      <a href="/message/{{.Folder}}/{{.UID}}" class="message-row {{if .Unread}}unread{{end}}">
+      <a href="/message/{{folderURL .Folder}}/{{.UID}}" class="message-row {{if .Unread}}unread{{end}}">
         <div class="msg-indicator">
           {{if .Unread}}<span class="unread-dot"></span>{{end}}
         </div>

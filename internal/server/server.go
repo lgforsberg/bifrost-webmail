@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -13,6 +14,7 @@ import (
 	"github.com/lgforsberg/bifrost-webmail/internal/config"
 	"github.com/lgforsberg/bifrost-webmail/internal/handlers"
 	"github.com/lgforsberg/bifrost-webmail/internal/module"
+	"github.com/lgforsberg/bifrost-webmail/internal/sanitize"
 	"github.com/lgforsberg/bifrost-webmail/internal/session"
 )
 
@@ -103,7 +105,10 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /compose/send", s.requireAuth(s.requireCSRF(h.ComposeSend)))
 	mux.HandleFunc("POST /compose/draft", s.requireAuth(s.requireCSRF(h.ComposeDraft)))
 	mux.HandleFunc("GET /search", s.requireAuth(h.Search))
-	mux.HandleFunc("GET /drafts", s.requireAuth(h.Drafts))
+	// Folders by what they are for, whatever the server calls them.
+	for _, role := range []string{"drafts", "sent", "archive", "trash", "junk"} {
+		mux.HandleFunc("GET /"+role, s.requireAuth(h.RoleView(role)))
+	}
 	mux.HandleFunc("GET /approvals", s.requireAuth(h.Approvals))
 	mux.HandleFunc("POST /approvals/approve", s.requireAuth(s.requireCSRF(h.ApproveMessage)))
 	mux.HandleFunc("POST /approvals/reject", s.requireAuth(s.requireCSRF(h.RejectMessage)))
@@ -120,6 +125,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /message/{folder}/{uid}/delete", s.requireAuth(s.requireCSRF(h.DeleteMessage)))
 	mux.HandleFunc("POST /message/{folder}/{uid}/move", s.requireAuth(s.requireCSRF(h.MoveMessage)))
 	mux.HandleFunc("POST /message/{folder}/{uid}/archive", s.requireAuth(s.requireCSRF(h.ArchiveMessage)))
+	mux.HandleFunc("POST /messages/move", s.requireAuth(s.requireCSRF(h.MoveMessages)))
 
 	// Folder management
 	mux.HandleFunc("GET /sidebar/folders", s.requireAuth(h.SidebarFolders))
@@ -149,6 +155,12 @@ func (s *Server) Handler() http.Handler {
 func (s *Server) loadTemplates() {
 	funcMap := template.FuncMap{
 		"asset": s.assets.assetURL,
+		// folderURL escapes a folder name as a single path segment, so a
+		// subfolder such as "Family/Photos" keeps working in a URL.
+		"folderURL": url.PathEscape,
+		"plainText": func(text string) template.HTML {
+			return template.HTML(sanitize.LinkifyText(text))
+		},
 		"hasFlag": func(flags []string, flag string) bool {
 			for _, f := range flags {
 				if strings.EqualFold(f, flag) {

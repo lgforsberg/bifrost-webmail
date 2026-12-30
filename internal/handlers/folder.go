@@ -25,7 +25,7 @@ func (h *Handlers) CreateFolder(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	w.Header().Set("HX-Redirect", "/folder/"+name)
+	w.Header().Set("HX-Redirect", folderPath(name))
 	w.WriteHeader(http.StatusOK)
 }
 
@@ -53,7 +53,7 @@ func (h *Handlers) RenameFolder(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	w.Header().Set("HX-Redirect", "/folder/"+newName)
+	w.Header().Set("HX-Redirect", folderPath(newName))
 	w.WriteHeader(http.StatusOK)
 }
 

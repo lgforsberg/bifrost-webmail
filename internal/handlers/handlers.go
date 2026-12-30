@@ -110,6 +110,24 @@ func (h *Handlers) renderBlocks(w http.ResponseWriter, tmpl string, data pageDat
 	buf.WriteTo(w)
 }
 
+// renderBlock writes one template from templates/partials, which every page
+// template carries, with data of its own.
+func (h *Handlers) renderBlock(w http.ResponseWriter, block string, data any) {
+	t, ok := h.pages["mail.html"]
+	if !ok {
+		http.Error(w, "render error", http.StatusInternalServerError)
+		return
+	}
+	var buf bytes.Buffer
+	if err := t.ExecuteTemplate(&buf, block, data); err != nil {
+		h.logger.Error("block render", "block", block, "err", err)
+		http.Error(w, "render error", http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	buf.WriteTo(w)
+}
+
 func (h *Handlers) renderPartial(w http.ResponseWriter, tmpl string, data any) {
 	t, ok := h.pages[tmpl]
 	if !ok {

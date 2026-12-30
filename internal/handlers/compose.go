@@ -8,19 +8,23 @@ import (
 )
 
 type composeData struct {
-	ReplyTo    *maillib.Message
-	Forward    *maillib.Message
-	Draft      *maillib.Message
-	DraftUID   uint32
+	ReplyTo     *maillib.Message
+	Forward     *maillib.Message
+	Draft       *maillib.Message
+	DraftUID    uint32
 	DraftFolder string
-	Error      string
+	Error       string
+
+	// To and Subject prefill a new message, as a mailto: link asks.
+	To      string
+	Subject string
 }
 
 func (h *Handlers) ComposeForm(w http.ResponseWriter, r *http.Request) {
 	sess := sessionFromContext(r.Context())
 	acct := &sess.Accounts[sess.ActiveIdx]
 
-	var cd composeData
+	cd := composeData{To: r.URL.Query().Get("to"), Subject: r.URL.Query().Get("subject")}
 
 	// Handle reply / forward / edit-draft query params
 	if folder := r.URL.Query().Get("reply_folder"); folder != "" {

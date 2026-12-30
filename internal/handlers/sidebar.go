@@ -1,42 +1,23 @@
 package handlers
 
 import (
-	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 )
 
-var standardFolders = map[string]bool{
-	"INBOX":   true,
-	"Drafts":  true,
-	"Sent":    true,
-	"Archive": true,
-	"Trash":   true,
-	"Junk":    true,
-	"Spam":    true,
+// sidebarFolder is one entry in the sidebar's Folders section.
+type sidebarFolder struct {
+	Name       string // the server's name, used in URLs and moves
+	Label      string // what the sidebar shows
+	Path       string
+	Depth      int
+	Selectable bool
 }
 
-var specialAttributes = map[string]bool{
-	"\\Inbox":   true,
-	"\\Sent":    true,
-	"\\Drafts":  true,
-	"\\Trash":   true,
-	"\\Junk":    true,
-	"\\Archive": true,
-}
-
-func isStandardFolder(name string, attrs []string) bool {
-	if standardFolders[name] {
-		return true
-	}
-	for _, a := range attrs {
-		if specialAttributes[a] {
-			return true
-		}
-	}
-	return false
-}
-
+// SidebarFolders renders the Folders section: every folder except the inbox
+// and those with a fixed place in the sidebar (Drafts, Sent, Archive, Trash,
+// Junk), as a tree. Each folder is a drop target for dragged messages.
 func (h *Handlers) SidebarFolders(w http.ResponseWriter, r *http.Request) {
 	sess := sessionFromContext(r.Context())
 	if sess == nil || len(sess.Accounts) == 0 {
@@ -60,45 +41,63 @@ func (h *Handlers) SidebarFolders(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	csrf := ""
-	if sess != nil {
-		csrf = sess.CSRFToken
-	}
+	h.renderBlock(w, "sidebar-folders", sidebarTree(resolveFolders(folders)))
+}
 
-	var html strings.Builder
-	for _, f := range folders {
-		if isStandardFolder(f.Name, f.Attributes) {
+// sidebarTree orders the ordinary folders parent-first and works out how far
+// each is indented. A folder under one that the sidebar shows elsewhere
+// ("INBOX/Receipts") names that parent instead, since it has no parent row
+// to sit under.
+func sidebarTree(fs folderSet) []sidebarFolder {
+	type entry struct {
+		name, delim string
+		segments    []string
+		selectable  bool
+	}
+	var entries []entry
+	shown := map[string]bool{}
+	for _, f := range fs.all {
+		if fs.roleOf(f.Name) != "" {
 			continue
 		}
-		hasNoselect := false
-		for _, a := range f.Attributes {
-			if a == "\\Noselect" {
-				hasNoselect = true
-				break
+		segs := []string{f.Name}
+		if f.Delimiter != "" {
+			segs = strings.Split(f.Name, f.Delimiter)
+		}
+		entries = append(entries, entry{name: f.Name, delim: f.Delimiter, segments: segs, selectable: !hasAttr(f, `\Noselect`) && !hasAttr(f, `\NonExistent`)})
+		shown[f.Name] = true
+	}
+	// Segment by segment, so "Family/Photos" follows "Family" rather than
+	// "Family Stuff".
+	slices.SortFunc(entries, func(a, b entry) int {
+		return slices.CompareFunc(a.segments, b.segments, func(x, y string) int {
+			return strings.Compare(strings.ToLower(x), strings.ToLower(y))
+		})
+	})
+
+	out := make([]sidebarFolder, 0, len(entries))
+	for _, e := range entries {
+		depth := 0
+		label := e.segments[len(e.segments)-1]
+		for i := len(e.segments) - 1; i > 0; i-- {
+			parent := strings.Join(e.segments[:i], e.delim)
+			if shown[parent] {
+				depth++
+				continue
+			}
+			if role := fs.roleOf(parent); role != "" {
+				label = roleLabels[role] + " / " + label
+			} else {
+				label = e.segments[i-1] + " / " + label
 			}
 		}
-		if hasNoselect {
-			continue
-		}
-
-		escapedName := strings.ReplaceAll(f.Name, `"`, `&quot;`)
-		escapedName2 := strings.ReplaceAll(f.Name, `'`, `&#39;`)
-
-		html.WriteString(fmt.Sprintf(`<div class="folder-item" x-data="{ menu: false }">
-  <a href="/folder/%s" class="nav-item nav-item-sm">
-    <span class="nav-icon nav-icon-sm"><svg viewBox="0 0 24 24"><path d="M22 19a2 2 0 01-2 2H4a2 2 0 01-2-2V5a2 2 0 012-2h5l2 3h9a2 2 0 012 2z"/></svg></span>
-    <span class="nav-label">%s</span>
-  </a>
-  <button class="folder-menu-btn" @click.stop="menu = !menu" title="Folder actions">
-    <svg viewBox="0 0 24 24" width="14" height="14"><circle cx="12" cy="5" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="12" cy="19" r="1"/></svg>
-  </button>
-  <div class="folder-menu" x-show="menu" @click.outside="menu = false" x-cloak>
-    <button class="folder-menu-action" @click="menu=false;let n=prompt('Rename folder:','%s');if(n){fetch('/folders/%s/rename',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:'_csrf=%s&name='+encodeURIComponent(n)}).then(()=>htmx.trigger(document.body,'folderChanged'))}">Rename</button>
-    <button class="folder-menu-action folder-menu-danger" @click="menu=false;if(confirm('Delete folder \u201c%s\u201d?')){fetch('/folders/%s/delete',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:'_csrf=%s'}).then(()=>htmx.trigger(document.body,'folderChanged'))}">Delete</button>
-  </div>
-</div>`, f.Name, f.Name, escapedName2, f.Name, csrf, escapedName, f.Name, csrf))
+		out = append(out, sidebarFolder{
+			Name:       e.name,
+			Label:      label,
+			Path:       folderPath(e.name),
+			Depth:      depth,
+			Selectable: e.selectable,
+		})
 	}
-
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	w.Write([]byte(html.String()))
+	return out
 }

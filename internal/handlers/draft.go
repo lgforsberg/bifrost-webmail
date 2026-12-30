@@ -7,10 +7,6 @@ import (
 	maillib "github.com/lgforsberg/bifrost/mail"
 )
 
-func (h *Handlers) Drafts(w http.ResponseWriter, r *http.Request) {
-	h.folderView(w, r, "Drafts")
-}
-
 func (h *Handlers) Approvals(w http.ResponseWriter, r *http.Request) {
 	sess := sessionFromContext(r.Context())
 	acct := &sess.Accounts[sess.ActiveIdx]

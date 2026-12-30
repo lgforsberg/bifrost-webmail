@@ -17,7 +17,7 @@
       <label for="to">To</label>
       <input type="text" id="to" name="to" required
              placeholder="recipient@example.com"
-             {{if .ReplyTo}}value="{{.ReplyTo.From.Address}}"{{end}}>
+             {{if .ReplyTo}}value="{{.ReplyTo.From.Address}}"{{else if .To}}value="{{.To}}"{{end}}>
     </div>
     <div class="form-field inline-fields">
       <div class="field-half">
@@ -33,7 +33,8 @@
       <label for="subject">Subject</label>
       <input type="text" id="subject" name="subject"
              {{if .ReplyTo}}value="Re: {{.ReplyTo.Subject}}"{{end}}
-             {{if .Forward}}value="Fwd: {{.Forward.Subject}}"{{end}}>
+             {{if .Forward}}value="Fwd: {{.Forward.Subject}}"{{end}}
+             {{if and (not .ReplyTo) (not .Forward) .Subject}}value="{{.Subject}}"{{end}}>
     </div>
 
     {{if .ReplyTo}}

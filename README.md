@@ -28,8 +28,7 @@ internal/
   server/            — HTTP server, template loading, routes
   handlers/          — page handlers (inbox, message, compose, search, settings)
   session/           — SQLite session store, encrypted credential storage
-  imap/              — IMAP polling, SSE event dispatch
-  sanitize/          — HTML email sanitization, remote image proxy
+  sanitize/          — HTML email sanitization, plain-text links
   discover/          — IMAP/SMTP auto-discovery by email domain
 modules/
   mailhost/          — Optional Mail Host admin API integration
@@ -61,19 +60,20 @@ scripts/             — Tiptap bundler
 | Feature | Implementation |
 |---------|---------------|
 | Reading pane | List and message side by side when the content area is at least 60rem wide (a CSS container query, so the sidebar counts). Narrower, one pane at a time with a back link. Clicking a row swaps only the reader; a direct link to a message renders both panes with the row selected. Drag the divider (or focus it and use the arrow keys) to resize the list; the width is kept per browser, and a double-click resets it. |
-| Inbox & folders | Pagination ("Load more" appends rows in place), unread counts, htmx partials. Expandable Folders section in sidebar with create/rename/delete via inline Alpine.js UI and htmx lazy loading. |
-| Message view | HTML sanitization + iframe `srcdoc`, auto-sizing iframe, remote image proxy, attachment download, plain text fallback |
+| Inbox & folders | Pagination ("Load more" appends rows in place), unread counts, htmx partials. Inbox, Drafts, Sent, Archive, Junk and Trash are found by what they are for (RFC 6154 special-use attributes, then conventional names such as Stalwart's "Sent Items", "Deleted Items" and "Junk Mail"), at `/sent`, `/archive`, `/junk`, `/trash`. Every other folder is listed as a tree in the sidebar's Folders section, with create/rename/delete; subfolders such as `Family/Photos` work in URLs. |
+| Moving mail | Select rows with their checkbox, Cmd/Ctrl-click or Shift-click, then drag them onto any folder in the sidebar, or use Move to… (also on the open message, and the only way on a phone), Archive or Delete. All of it goes through `POST /messages/move`; moved rows leave the list without a reload, the next message opens if the open one moved, and a toast says where things went. Delete moves to Trash; only deleting in Trash erases, after asking. Archive creates the Archive folder if the account has none. |
+| Message view | HTML sanitization + iframe `srcdoc` sandboxed with no scripts and no popups, auto-sizing iframe, remote image proxy, attachment download, plain text with clickable links. Links in HTML mail are opened by `static/js/panes.js`: web addresses in a new tab with no opener and no referrer, `mailto:` in Compose, `#` links by scrolling; any other scheme (`javascript:` included, however disguised) does nothing. |
 | Compose | Tiptap rich text (bold, italic, headings, lists, links, tables, code blocks), file attachments, drag-drop, Cc/Bcc toggle |
 | Reply/forward | Reply, reply all, forward — quoted content, correct threading headers |
 | Search | Server-side IMAP search by sender, subject, body, date, flags |
 | Multi-account | Vertical account bar, shown once there are two or more accounts (with one, "Add account" sits in the sidebar footer), per-account independent sessions. Add/remove/switch with full page reload via `HX-Redirect`. IMAP/SMTP auto-discovery. |
 | Real-time | SSE with periodic IMAP polling, live unread counts, new mail notifications |
 | Approval flow | `$PendingApproval` IMAP keyword, review/approve/reject UI for agent-drafted mail |
-| Keyboard shortcuts | `j`/`k` navigate (from the open message), `Enter` open, `g`+`i`/`d`/`s` go-to, `c` compose, `r` reply, `a` reply all, `f` forward |
+| Keyboard shortcuts | `j`/`k` navigate, `Enter` open, `x` select, `Esc` clear selection, `g`+`i`/`d`/`s`/`a`/`j`/`t` go to Inbox/Drafts/Sent/Archive/Junk/Trash, `c` compose, `r` reply, `a` reply all, `f` forward, `e` archive, `v` move, `#` delete (on the selection when there is one, otherwise the open message), `?` all shortcuts |
 | Dark/light mode | OS preference as default, manual toggle, `localStorage` persistence, no FOUC |
 | Sessions | Per-account independent sessions in SQLite with NaCl secretbox credential encryption |
 | Static assets | Embedded in the binary. Templates link them with `{{asset "css/base.css"}}`, which appends a content hash (`?v=…`); hashed URLs are cached for a year, anything else revalidates by ETag. A deploy reaches browsers on the next page load. |
-| Security | CSRF tokens per active session, login rate limiting, HTML email sanitization, remote image proxy, CSP headers |
+| Security | CSRF tokens per active session, login rate limiting, HTML email sanitization, CSP headers (from the Nginx config). The remote image proxy fetches only from public addresses (checked at connect time, so DNS and redirects can't reach internal services) and passes on images only, never SVG, with `nosniff` and a sandboxing CSP. |
 
 ## Configuration
 

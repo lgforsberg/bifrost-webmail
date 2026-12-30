@@ -127,13 +127,26 @@ func (c *testWebmail) get(t *testing.T, path, target string) string {
 	return string(body)
 }
 
+// stalwartFolders are the folders a new Stalwart account starts with, apart
+// from INBOX and Archive (which Stalwart only creates on first use), plus a
+// small tree of the user's own.
+var stalwartFolders = []string{"Drafts", "Sent Items", "Deleted Items", "Junk Mail", "Family", "Family/Photos", "INBOX/Receipts"}
+
 // startIMAP runs an in-memory IMAP server whose INBOX holds seededMessages
-// messages; message N has UID N.
+// messages; message N has UID N. Its other folders are stalwartFolders, and
+// Family holds the two messages in familyMessages.
 func startIMAP(t *testing.T, username, password string) (string, int) {
 	t.Helper()
 	user := imapmemserver.NewUser(username, password)
-	if err := user.Create("INBOX", nil); err != nil {
-		t.Fatal(err)
+	for _, name := range append([]string{"INBOX"}, stalwartFolders...) {
+		if err := user.Create(name, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, raw := range familyMessages {
+		if _, err := user.Append("Family", literal(raw), &imap.AppendOptions{}); err != nil {
+			t.Fatal(err)
+		}
 	}
 	start := time.Date(2026, 1, 1, 9, 0, 0, 0, time.UTC)
 	for i := 1; i <= seededMessages; i++ {
@@ -160,6 +173,16 @@ func startIMAP(t *testing.T, username, password string) (string, int) {
 
 	addr := ln.Addr().(*net.TCPAddr)
 	return addr.IP.String(), addr.Port
+}
+
+// familyMessages: UID 1 is plain text with a link in a sentence, UID 2 is
+// HTML with links that must not run anything.
+var familyMessages = []string{
+	"From: Eva <eva@example.com>\r\nTo: lg@example.com\r\nSubject: Photos\r\nDate: Mon, 28 Dec 2026 10:00:00 +0100\r\n" +
+		"Content-Type: text/plain; charset=utf-8\r\n\r\nThe album is here (https://example.com/album?id=1&x=2). Bring <cake>!\r\n",
+	"From: Rolf <rolf@example.com>\r\nTo: lg@example.com\r\nSubject: Newsletter\r\nDate: Tue, 29 Dec 2026 10:00:00 +0100\r\n" +
+		"Content-Type: text/html; charset=utf-8\r\n\r\n<p><a href=\"https://example.com/news\" target=\"_blank\">Read</a> " +
+		"<a href=\"javascript:alert(1)\">bad</a> <img src=\"https://example.com/p.png\"></p>\r\n",
 }
 
 type literalReader struct {

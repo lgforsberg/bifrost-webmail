@@ -3,7 +3,6 @@ package handlers
 import (
 	"context"
 	"net/http"
-	"net/url"
 	"strconv"
 
 	maillib "github.com/lgforsberg/bifrost/mail"
@@ -26,10 +25,12 @@ type mailViewData struct {
 
 type inboxData struct {
 	Folder        string
+	Role          string // what the folder is for (roleSent, …), "" for an ordinary one
 	FolderDisplay string
 	FolderPath    string
 	Messages      []messageRow
 	Page          int
+	Offset        int // rows before this page; "Load more" asks for the next offset
 	HasMore       bool
 	Error         string
 }
@@ -47,7 +48,7 @@ type messageRow struct {
 }
 
 func (h *Handlers) Inbox(w http.ResponseWriter, r *http.Request) {
-	h.folderView(w, r, "INBOX")
+	h.folderView(w, r, "INBOX", roleInbox)
 }
 
 func (h *Handlers) FolderView(w http.ResponseWriter, r *http.Request) {
@@ -55,10 +56,19 @@ func (h *Handlers) FolderView(w http.ResponseWriter, r *http.Request) {
 	if folder == "" {
 		folder = "INBOX"
 	}
-	h.folderView(w, r, folder)
+	h.folderView(w, r, folder, "")
 }
 
-func (h *Handlers) folderView(w http.ResponseWriter, r *http.Request, folder string) {
+// RoleView lists the folder that plays role, whatever the server calls it:
+// /sent opens "Sent Items" on Stalwart and "Sent" elsewhere.
+func (h *Handlers) RoleView(role string) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		h.folderView(w, r, "", role)
+	}
+}
+
+// folderView lists a folder named either directly or by its role.
+func (h *Handlers) folderView(w http.ResponseWriter, r *http.Request, folder, role string) {
 	sess := sessionFromContext(r.Context())
 	if sess == nil || len(sess.Accounts) == 0 {
 		http.Redirect(w, r, "/login", http.StatusSeeOther)
@@ -72,17 +82,44 @@ func (h *Handlers) folderView(w http.ResponseWriter, r *http.Request, folder str
 			page = parsed
 		}
 	}
+	offset := (page - 1) * listPageSize
+	// An offset says exactly where the rows on screen end, which a page
+	// number stops doing once messages have been moved out of the list.
+	if o := r.URL.Query().Get("offset"); o != "" {
+		if parsed, err := strconv.Atoi(o); err == nil && parsed >= 0 {
+			offset = parsed
+		}
+	}
 
-	list := &inboxData{Folder: folder, FolderDisplay: folderDisplay(folder), FolderPath: folderPath(folder), Page: page}
+	list := &inboxData{Folder: folder, Role: role, Page: page, Offset: offset}
 	client, err := h.imapClient(r.Context(), acct)
 	if err != nil {
 		list.Error = "Could not connect to mail server"
 	} else {
 		defer client.Close()
-		h.loadList(r.Context(), client, list, 0)
+		fs := h.listFolders(r.Context(), client)
+		if role != "" {
+			list.Folder = fs.byRole[role]
+		} else {
+			list.Role = fs.roleOf(folder)
+		}
+		if list.Folder != "" {
+			f, _ := fs.get(list.Folder)
+			list.FolderDisplay = folderLabel(list.Folder, list.Role, f.Delimiter)
+			h.loadList(r.Context(), client, list, 0)
+		}
+		// A role with no folder behind it (Stalwart creates no Archive until
+		// something is archived) is simply empty.
+	}
+	if list.FolderDisplay == "" {
+		list.FolderDisplay = folderLabel(list.Folder, list.Role, "")
+	}
+	list.FolderPath = folderPath(list.Folder)
+	if list.Role != "" {
+		list.FolderPath = rolePath(list.Role)
 	}
 
-	data := h.page(r, list.FolderDisplay, folderNav(folder), &mailViewData{List: list})
+	data := h.page(r, list.FolderDisplay, list.Role, &mailViewData{List: list})
 	if htmxTarget(r) == targetListMore {
 		h.renderBlocks(w, "mail.html", data, "message-rows")
 		return
@@ -94,8 +131,7 @@ func (h *Handlers) folderView(w http.ResponseWriter, r *http.Request, folder str
 // whose UID matches selected is marked, so a full page load of a message
 // highlights it in the list.
 func (h *Handlers) loadList(ctx context.Context, client *maillib.IMAPClient, list *inboxData, selected uint32) {
-	offset := (list.Page - 1) * listPageSize
-	envelopes, err := client.ListEnvelopes(ctx, list.Folder, listPageSize+1, offset)
+	envelopes, err := client.ListEnvelopes(ctx, list.Folder, listPageSize+1, list.Offset)
 	if err != nil {
 		h.logger.Error("list envelopes", "folder", list.Folder, "err", err)
 		list.Error = "Could not load messages"
@@ -135,27 +171,6 @@ func (h *Handlers) loadList(ctx context.Context, client *maillib.IMAPClient, lis
 			Folder:   list.Folder,
 		})
 	}
-}
-
-func folderDisplay(folder string) string {
-	if folder == "INBOX" {
-		return "Inbox"
-	}
-	return folder
-}
-
-func folderPath(folder string) string {
-	if folder == "INBOX" {
-		return "/inbox"
-	}
-	return "/folder/" + url.PathEscape(folder)
-}
-
-func folderNav(folder string) string {
-	if folder == "INBOX" {
-		return "inbox"
-	}
-	return ""
 }
 
 // htmxTarget is the id of the element an htmx request will swap into, or ""

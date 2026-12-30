@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"fmt"
+	"mime"
 	"net/http"
 	"strconv"
 
@@ -33,12 +34,13 @@ func (h *Handlers) MessageView(w http.ResponseWriter, r *http.Request) {
 	acct := &sess.Accounts[sess.ActiveIdx]
 	paneOnly := htmxTarget(r) == targetReader
 
-	reader := &messageViewData{Folder: folder, FolderDisplay: folderDisplay(folder), FolderPath: folderPath(folder)}
+	reader := &messageViewData{Folder: folder, FolderDisplay: folderLabel(folder, "", ""), FolderPath: folderPath(folder)}
 	view := &mailViewData{Reader: reader}
 	if !paneOnly {
 		view.List = &inboxData{Folder: folder, FolderDisplay: reader.FolderDisplay, FolderPath: reader.FolderPath, Page: 1}
 	}
 	title := "Message"
+	nav := ""
 
 	client, err := h.imapClient(r.Context(), acct)
 	if err != nil {
@@ -48,6 +50,20 @@ func (h *Handlers) MessageView(w http.ResponseWriter, r *http.Request) {
 		}
 	} else {
 		defer client.Close()
+		if view.List != nil {
+			// Only the full page needs to know what the folder is for: the
+			// list header, the highlighted nav item and the Delete wording.
+			fs := h.listFolders(r.Context(), client)
+			role := fs.roleOf(folder)
+			f, _ := fs.get(folder)
+			nav = role
+			view.List.Role = role
+			view.List.FolderDisplay = folderLabel(folder, role, f.Delimiter)
+			if role != "" {
+				view.List.FolderPath = rolePath(role)
+			}
+			reader.FolderDisplay, reader.FolderPath = view.List.FolderDisplay, view.List.FolderPath
+		}
 		if msg, err := client.FetchMessage(r.Context(), folder, uint32(uid), false); err != nil {
 			reader.Error = fmt.Sprintf("Could not load message: %v", err)
 		} else {
@@ -65,7 +81,7 @@ func (h *Handlers) MessageView(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	data := h.page(r, title, folderNav(folder), view)
+	data := h.page(r, title, nav, view)
 	if paneOnly {
 		h.renderBlocks(w, "mail.html", data, "htmx-title", "reader")
 		return
@@ -85,9 +101,12 @@ func (h *Handlers) MarkUnread(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// DeleteMessage moves the message to Trash. Only a message already in Trash
+// is erased for good, as in every other mail client.
 func (h *Handlers) DeleteMessage(w http.ResponseWriter, r *http.Request) {
 	h.flagAction(w, r, func(client *maillib.IMAPClient, folder string, uid uint32) error {
-		return client.DeleteMessage(r.Context(), folder, uid)
+		_, err := maillib.TrashMessages(r.Context(), client, folder, []uint32{uid})
+		return err
 	})
 }
 
@@ -167,7 +186,8 @@ func (h *Handlers) DownloadAttachment(w http.ResponseWriter, r *http.Request) {
 	for _, att := range msg.Attachments {
 		if att.Filename == filename {
 			w.Header().Set("Content-Type", att.ContentType)
-			w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"`, att.Filename))
+			w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": att.Filename}))
+			w.Header().Set("X-Content-Type-Options", "nosniff")
 			w.Write(att.Data)
 			return
 		}
