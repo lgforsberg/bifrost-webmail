@@ -129,9 +129,9 @@ func (h *Handlers) pendingApprovals(r *http.Request, client *maillib.IMAPClient,
 				// need not say what the text version says. It is shown the
 				// way a received message is: cleaned, in a frame that can
 				// run nothing and load nothing.
-				body := sanitize.HTML(msg.HTMLBody)
-				body, d.RemoteImages = sanitize.RemoteImages(body, false, nil)
-				d.Frame = messageFrame(body, r, false)
+				clean := sanitize.Message(msg.HTMLBody, sanitize.Options{Inline: inlinePictures(msg.Attachments)})
+				d.RemoteImages = clean.Remote
+				d.Frame = messageFrame(clean.HTML, r, false)
 			} else if text := []rune(msg.TextBody); len(text) > maxApprovalText {
 				d.Text, d.TextCut = string(text[:maxApprovalText]), true
 			} else {

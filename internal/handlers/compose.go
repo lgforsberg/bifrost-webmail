@@ -207,7 +207,7 @@ func (h *Handlers) startFrom(ctx context.Context, acct *session.AccountSession, 
 		cd.Subject, cd.Body = msg.Subject, msg.TextBody
 		if msg.HTMLBody != "" {
 			var dropped bool
-			if cd.HTML, dropped = sanitize.DraftHTML(msg.HTMLBody); dropped {
+			if cd.HTML, dropped = sanitize.Draft(msg.HTMLBody); dropped {
 				cd.Info = "This draft has pictures that are loaded from the web. They are not shown here, and saving or sending from this page leaves them out."
 			}
 		}

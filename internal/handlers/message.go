@@ -1,10 +1,12 @@
 package handlers
 
 import (
+	"encoding/base64"
 	"fmt"
 	"mime"
 	"net/http"
 	"strconv"
+	"strings"
 
 	"github.com/lgforsberg/bifrost-webmail/internal/sanitize"
 	maillib "github.com/lgforsberg/bifrost/mail"
@@ -78,12 +80,14 @@ func (h *Handlers) MessageView(w http.ResponseWriter, r *http.Request) {
 		} else {
 			msg.Folder = folder
 			if msg.HTMLBody != "" {
-				msg.HTMLBody = sanitize.HTML(msg.HTMLBody)
 				reader.ImagesShown = r.URL.Query().Get("images") == "1"
-				msg.HTMLBody, reader.RemoteImages = sanitize.RemoteImages(msg.HTMLBody, reader.ImagesShown, func(address string) string {
-					return h.imageProxyURL(sess, address)
+				clean := sanitize.Message(msg.HTMLBody, sanitize.Options{
+					ShowRemote: reader.ImagesShown,
+					Proxy:      func(address string) string { return h.imageProxyURL(sess, address) },
+					Inline:     inlinePictures(msg.Attachments),
 				})
-				msg.HTMLBody = messageFrame(msg.HTMLBody, r, reader.ImagesShown)
+				reader.RemoteImages = clean.Remote
+				msg.HTMLBody = messageFrame(clean.HTML, r, reader.ImagesShown)
 			}
 			reader.Message = msg
 			// Edit draft is offered for a draft in the Drafts folder, which
@@ -114,7 +118,7 @@ func (h *Handlers) MessageView(w http.ResponseWriter, r *http.Request) {
 // for the frame it is shown in. The policy is what keeps a message from
 // reaching the network: nothing loads at all, except inline styles, images
 // carried in the message itself and, once the reader asked for images, the
-// image proxy. Finding and rewriting remote addresses (sanitize.RemoteImages)
+// image proxy. Finding and rewriting remote addresses (sanitize.Message)
 // is done for the reader's convenience; whatever it misses, a font, a
 // stylesheet, an address written in a way it does not know, stops here.
 //
@@ -126,6 +130,41 @@ func messageFrame(body string, r *http.Request, imagesShown bool) string {
 	}
 	return `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src ` +
 		img + `; form-action 'none'; base-uri 'none'">` + body
+}
+
+// inlinePictures is how a message's HTML gets the pictures that came with
+// it: a cid: address names a part of the message by its Content-ID, and the
+// part is written into the page as a data: address. Nothing is fetched for
+// it, so it shows whether or not remote images do.
+//
+// Only bitmap pictures, and only up to a size: the page carries each one in
+// full.
+func inlinePictures(attachments []maillib.Attachment) func(contentID string) string {
+	const maxOne, maxAll = 2 << 20, 8 << 20
+	used := 0
+	done := map[string]string{}
+	return func(contentID string) string {
+		if data, ok := done[contentID]; ok {
+			return data
+		}
+		data := ""
+		for _, a := range attachments {
+			if contentID == "" || a.ContentID != contentID {
+				continue
+			}
+			ctype, _, _ := strings.Cut(strings.ToLower(a.ContentType), ";")
+			switch ctype = strings.TrimSpace(ctype); ctype {
+			case "image/png", "image/jpeg", "image/jpg", "image/gif", "image/webp", "image/bmp":
+				if len(a.Data) <= maxOne && used+len(a.Data) <= maxAll {
+					used += len(a.Data)
+					data = "data:" + ctype + ";base64," + base64.StdEncoding.EncodeToString(a.Data)
+				}
+			}
+			break
+		}
+		done[contentID] = data
+		return data
+	}
 }
 
 // proxySources names the image proxy, and only it, as a place images may

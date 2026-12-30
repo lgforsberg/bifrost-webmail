@@ -202,9 +202,9 @@ func TestReaderBody(t *testing.T) {
 
 	// Images from the web stay out until asked for.
 	html := c.get(t, "/message/Family/2", "reader-pane")
-	mustContain(t, html, `sandbox="allow-same-origin"`, "blocked:alert(1)",
+	mustContain(t, html, `sandbox="allow-same-origin"`,
 		`class="images-hidden"`, `hx-get="/message/Family/2?images=1"`)
-	mustNotContain(t, html, "allow-popups", "allow-scripts", "javascript:", "example.com/p.png", "p.png")
+	mustNotContain(t, html, "allow-popups", "allow-scripts", "javascript:", "alert(1)", "example.com/p.png", "p.png")
 
 	// The frame itself may load nothing from the network.
 	mustContain(t, stdhtml.UnescapeString(html),
