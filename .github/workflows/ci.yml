@@ -14,9 +14,13 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
+      # The newest Go, not the oldest that go.mod allows: the binary that
+      # is deployed is built with a current toolchain, and govulncheck
+      # below would otherwise report every fixed flaw of an old standard
+      # library as this code's.
       - uses: actions/setup-go@v7
         with:
-          go-version-file: go.mod
+          go-version: stable
 
       - name: gofmt
         run: test -z "$(gofmt -l .)" || (gofmt -l . && exit 1)
