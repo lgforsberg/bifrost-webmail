@@ -32,10 +32,8 @@ var roleAttrs = map[string]string{
 }
 
 // roleFallbacks are the conventional names tried when no folder carries the
-// attribute. For Trash and Archive they match the bifrost library's own list,
-// so a role here names the folder that mail.TrashMessages and mail.Archive
-// will use. Junk adds Stalwart's "Junk Mail", which the library lacks; only
-// the webmail resolves Junk.
+// attribute. They match the bifrost library's own list, so a role here names
+// the folder that mail.TrashMessages and mail.Archive will use.
 var roleFallbacks = map[string][]string{
 	roleArchive: {"Archive", "Archives"},
 	roleSent:    {"Sent", "Sent Messages", "Sent Items"},

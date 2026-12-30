@@ -165,10 +165,19 @@ func (h *Handlers) trashMessages(ctx context.Context, client *maillib.IMAPClient
 func (h *Handlers) moveFailed(w http.ResponseWriter, from, to string, uids []uint32, err error) {
 	h.logger.Error("move messages", "from", from, "to", to, "count", len(uids), "err", err)
 	status := http.StatusInternalServerError
-	if errors.Is(err, maillib.ErrNotFound) {
+	msg := "The messages could not be moved to " + to
+	switch {
+	case errors.Is(err, maillib.ErrNotFound):
 		status = http.StatusNotFound
+	case errors.Is(err, maillib.ErrUnsupported):
+		// The library refuses rather than fall back to something that
+		// could remove other mail. Nothing was changed.
+		status = http.StatusNotImplemented
+		msg = "This mail server has no safe way to do that, so nothing was changed"
+	case errors.Is(err, maillib.ErrInvalidUID):
+		status = http.StatusBadRequest
 	}
-	moveError(w, status, "The messages could not be moved to "+to)
+	moveError(w, status, msg)
 }
 
 func sameFolder(a, b string) bool {

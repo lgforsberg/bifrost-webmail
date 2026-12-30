@@ -5,7 +5,7 @@ go 1.25.0
 require (
 	github.com/BurntSushi/toml v1.4.0
 	github.com/emersion/go-imap/v2 v2.0.0-beta.8
-	github.com/lgforsberg/bifrost v1.25.1
+	github.com/lgforsberg/bifrost v1.26.0
 	golang.org/x/crypto v0.31.0
 	modernc.org/sqlite v1.34.5
 )
