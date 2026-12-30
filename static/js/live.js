@@ -8,14 +8,19 @@
 // and the page says so.
 //
 // The browser reconnects by itself after a dropped connection. When the
-// session has ended the server answers with the login page instead of a
-// stream, which the browser treats as final, and the updates stop.
+// server answers with something other than a stream (the login page once
+// the session has ended, or a refusal because too many are open) the
+// browser gives up for good. The page then tries again itself a few times,
+// further and further apart, and stops.
 
 (function() {
   'use strict';
 
   var counts = null;
   var source = null;
+  var retries = 0;
+  var retryTimer = null;
+  var MAX_RETRIES = 5;
 
   function badge(id, n) {
     var el = document.getElementById(id);
@@ -37,6 +42,7 @@
     try { next = JSON.parse(e.data); } catch (err) { return; }
     var arrived = counts && next.uidnext > counts.uidnext && next.inbox > 0;
     counts = next;
+    retries = 0;
     show();
     if (arrived) {
       document.dispatchEvent(new CustomEvent('webmail:newmail', { detail: next }));
@@ -51,7 +57,11 @@
     source.addEventListener('error', function() {
       // CLOSED means the browser has given up (the session ended, or the
       // server refused). Otherwise it is already reconnecting.
-      if (source && source.readyState === 2) source = null;
+      if (!source || source.readyState !== 2) return;
+      source = null;
+      if (retries >= MAX_RETRIES || retryTimer) return;
+      retries++;
+      retryTimer = setTimeout(function() { retryTimer = null; connect(); }, retries * 60000);
     });
   }
 
@@ -64,5 +74,6 @@
   });
   window.addEventListener('pagehide', function() {
     if (source) { source.close(); source = null; }
+    if (retryTimer) { clearTimeout(retryTimer); retryTimer = null; }
   });
 })();

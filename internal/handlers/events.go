@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -37,6 +38,9 @@ const (
 	maxStreams = 6
 	// maxPendingCounted bounds the search behind the approvals count.
 	maxPendingCounted = 100
+	// sendTimeout is how long one line may take to reach the browser. A
+	// reader that has stopped reading is dropped rather than waited for.
+	sendTimeout = 30 * time.Second
 )
 
 // mailCounts is what a stream reports.
@@ -55,11 +59,18 @@ type liveCounts struct {
 	streams map[string]int
 }
 
+// countEntry is what is known about one account. All of it is guarded by
+// liveCounts.mu.
 type countEntry struct {
-	mu     sync.Mutex
-	at     time.Time
-	counts mailCounts
+	// asked is when the mail server was last asked, and ok whether it
+	// answered; counts is the last answer it gave.
+	asked  time.Time
 	ok     bool
+	counts mailCounts
+	// used is when a stream last wanted to know.
+	used time.Time
+	// busy is open while the server is being asked, and closed after.
+	busy chan struct{}
 }
 
 func newLiveCounts() *liveCounts {
@@ -86,43 +97,61 @@ func (l *liveCounts) close(sessionID string) {
 }
 
 // get returns an account's counts, asking the mail server only when what
-// is known is older than the interval. Streams of one account wait for one
-// another here, so the second gets what the first just fetched. It reports
+// is known is older than the interval. While one stream asks, the others of
+// the account wait for its answer instead of asking too, and a failure is
+// an answer like any other: they do not each try again in turn. It reports
 // false when the server could not be asked, and the caller keeps what it
-// had: a failure is not "nothing unread".
-func (l *liveCounts) get(key string, fetch func() (mailCounts, error)) (mailCounts, bool) {
-	l.mu.Lock()
-	// Entries nobody has asked about for a while belong to people who have
-	// left.
-	for k, e := range l.counts {
-		if k != key && e.mu.TryLock() {
-			stale := time.Since(e.at) > 10*PollInterval
-			e.mu.Unlock()
-			if stale {
+// had: a failure is not "nothing unread". A stream that ends while waiting
+// stops waiting.
+func (l *liveCounts) get(ctx context.Context, key string, fetch func() (mailCounts, error)) (mailCounts, bool) {
+	var entry *countEntry
+	for entry == nil {
+		l.mu.Lock()
+		now := time.Now()
+		// Entries nobody has asked about for a while belong to people
+		// who have left.
+		for k, e := range l.counts {
+			if k != key && e.busy == nil && now.Sub(e.used) > 10*PollInterval {
 				delete(l.counts, k)
 			}
 		}
-	}
-	entry := l.counts[key]
-	if entry == nil {
-		entry = &countEntry{at: time.Now()}
-		l.counts[key] = entry
-	}
-	l.mu.Unlock()
+		e := l.counts[key]
+		if e == nil {
+			e = &countEntry{}
+			l.counts[key] = e
+		}
+		e.used = now
 
-	entry.mu.Lock()
-	defer entry.mu.Unlock()
-	if entry.ok && time.Since(entry.at) < PollInterval*9/10 {
-		return entry.counts, true
+		switch wait := e.busy; {
+		case wait != nil:
+			l.mu.Unlock()
+			select {
+			case <-wait:
+			case <-ctx.Done():
+				return mailCounts{}, false
+			}
+		case !e.asked.IsZero() && now.Sub(e.asked) < PollInterval*9/10:
+			counts, ok := e.counts, e.ok
+			l.mu.Unlock()
+			return counts, ok
+		default:
+			e.busy = make(chan struct{})
+			entry = e
+			l.mu.Unlock()
+		}
 	}
+
 	counts, err := fetch()
-	entry.at = time.Now()
-	if err != nil {
-		entry.ok = false
-		return mailCounts{}, false
+
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	entry.asked, entry.ok = time.Now(), err == nil
+	if err == nil {
+		entry.counts = counts
 	}
-	entry.counts, entry.ok = counts, true
-	return counts, true
+	close(entry.busy)
+	entry.busy = nil
+	return counts, err == nil
 }
 
 // fetchCounts asks the mail server. The Inbox is counted with STATUS, which
@@ -174,12 +203,13 @@ func (h *Handlers) Events(w http.ResponseWriter, r *http.Request) {
 	}
 	defer h.live.close(sessionID)
 
-	// The server's write limit is sized for pages. This response is meant
-	// to last; without lifting the limit it is cut after a minute and a
-	// half, every time.
+	// The server's write limit is sized for pages and counts from the
+	// start of the response. This response is meant to last, so the limit
+	// is set anew for each line sent instead; without that the stream is
+	// cut after a minute and a half, every time.
 	rc := http.NewResponseController(w)
-	if err := rc.SetWriteDeadline(time.Time{}); err != nil {
-		h.logger.Debug("events: lifting the write deadline", "err", err)
+	if err := rc.SetWriteDeadline(time.Now().Add(sendTimeout)); err != nil {
+		h.logger.Debug("events: moving the write deadline", "err", err)
 	}
 
 	w.Header().Set("Content-Type", "text/event-stream")
@@ -188,6 +218,7 @@ func (h *Handlers) Events(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusOK)
 
 	send := func(format string, args ...any) bool {
+		_ = rc.SetWriteDeadline(time.Now().Add(sendTimeout))
 		if _, err := fmt.Fprintf(w, format, args...); err != nil {
 			return false
 		}
@@ -198,7 +229,9 @@ func (h *Handlers) Events(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	key := strings.ToLower(acct.Email) + "\n" + acct.IMAPHost
+	// One mailbox, as the mail server tells them apart: the name signed in
+	// with, exactly as typed, on that server and port.
+	key := acct.Username + "\n" + acct.Email + "\n" + strings.ToLower(acct.IMAPHost) + "\n" + strconv.Itoa(acct.IMAPPort)
 	var last mailCounts
 	sent := false
 	poll := func() bool {
@@ -208,7 +241,11 @@ func (h *Handlers) Events(w http.ResponseWriter, r *http.Request) {
 		if single, err := h.store.Get(sessionID); err == nil && single == nil {
 			return false
 		}
-		counts, ok := h.live.get(key, func() (mailCounts, error) { return h.fetchCounts(ctx, acct) })
+		// The answer is for every stream of the account, so asking is not
+		// abandoned because this one hangs up meanwhile.
+		counts, ok := h.live.get(ctx, key, func() (mailCounts, error) {
+			return h.fetchCounts(context.WithoutCancel(ctx), acct)
+		})
 		if !ok || (sent && counts == last) {
 			return true
 		}
