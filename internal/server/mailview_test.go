@@ -76,6 +76,9 @@ type testWebmail struct {
 	// what the test SMTP server was handed.
 	mailbox *imapmemserver.User
 	outbox  *outbox
+	// handler is the webmail itself, for the requests that are better
+	// made without a connection in between (see composeDirect).
+	handler http.Handler
 }
 
 func newTestWebmail(t *testing.T) *testWebmail {
@@ -108,11 +111,12 @@ func newTestWebmailWith(t *testing.T, configure func(*config.Config)) *testWebma
 
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	srv := New(cfg, store, logger, webmail.TemplateFS, webmail.StaticFS)
-	ts := httptest.NewServer(srv.Handler())
+	handler := srv.Handler()
+	ts := httptest.NewServer(handler)
 	t.Cleanup(ts.Close)
 
 	jar, _ := cookiejar.New(nil)
-	c := &testWebmail{base: ts.URL, client: &http.Client{Jar: jar}, store: store, cfg: cfg, mailbox: user, outbox: outbox}
+	c := &testWebmail{base: ts.URL, client: &http.Client{Jar: jar}, store: store, cfg: cfg, mailbox: user, outbox: outbox, handler: handler}
 
 	if !c.signIn(t, url.Values{"email": {"lg@example.com"}, "password": {"secret"}}) {
 		t.Fatal("login against the test IMAP server failed")

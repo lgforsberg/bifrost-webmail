@@ -97,9 +97,9 @@ type upload struct {
 	data []byte
 }
 
-// compose posts the Compose form as the page does: multipart, with files.
-func (c *testWebmail) compose(t *testing.T, path string, fields url.Values, files []upload, want int) composeResponse {
-	t.Helper()
+// composeForm is the Compose form as the page posts it: multipart, with
+// files. It returns the body and its content type.
+func composeForm(fields url.Values, files []upload) (*bytes.Buffer, string) {
 	var buf bytes.Buffer
 	mw := multipart.NewWriter(&buf)
 	for k, vs := range fields {
@@ -112,9 +112,27 @@ func (c *testWebmail) compose(t *testing.T, path string, fields url.Values, file
 		_, _ = fw.Write(f.data)
 	}
 	mw.Close()
+	return &buf, mw.FormDataContentType()
+}
 
-	req, _ := http.NewRequest("POST", c.base+path, &buf)
-	req.Header.Set("Content-Type", mw.FormDataContentType())
+func composeResult(t *testing.T, path string, status, want int, body []byte) composeResponse {
+	t.Helper()
+	if status != want {
+		t.Fatalf("POST %s: status %d, want %d\n%s", path, status, want, body)
+	}
+	var res composeResponse
+	if err := json.Unmarshal(body, &res); err != nil {
+		t.Fatalf("POST %s: not JSON: %s", path, body)
+	}
+	return res
+}
+
+// compose posts the Compose form over a connection, as a browser does.
+func (c *testWebmail) compose(t *testing.T, path string, fields url.Values, files []upload, want int) composeResponse {
+	t.Helper()
+	form, contentType := composeForm(fields, files)
+	req, _ := http.NewRequest("POST", c.base+path, form)
+	req.Header.Set("Content-Type", contentType)
 	req.Header.Set("X-CSRF-Token", c.csrf(t))
 	resp, err := c.client.Do(req)
 	if err != nil {
@@ -122,14 +140,27 @@ func (c *testWebmail) compose(t *testing.T, path string, fields url.Values, file
 	}
 	defer resp.Body.Close()
 	body, _ := io.ReadAll(resp.Body)
-	if resp.StatusCode != want {
-		t.Fatalf("POST %s: status %d, want %d\n%s", path, resp.StatusCode, want, body)
+	return composeResult(t, path, resp.StatusCode, want, body)
+}
+
+// composeDirect posts the Compose form to the webmail with no connection in
+// between, as the signed-in person. It is for a request the server stops
+// reading partway: over a connection, the server answers and hangs up while
+// the client is still sending, and whether the client then sees the answer
+// or a broken connection depends on timing. (In front of the real server
+// the proxy takes the whole request first, so a browser gets the answer.)
+func (c *testWebmail) composeDirect(t *testing.T, path string, fields url.Values, files []upload, want int) composeResponse {
+	t.Helper()
+	form, contentType := composeForm(fields, files)
+	req := httptest.NewRequest("POST", c.base+path, form)
+	req.Header.Set("Content-Type", contentType)
+	req.Header.Set("X-CSRF-Token", c.csrf(t))
+	for _, cookie := range c.client.Jar.Cookies(req.URL) {
+		req.AddCookie(cookie)
 	}
-	var res composeResponse
-	if err := json.Unmarshal(body, &res); err != nil {
-		t.Fatalf("POST %s: not JSON: %s", path, body)
-	}
-	return res
+	rec := httptest.NewRecorder()
+	c.handler.ServeHTTP(rec, req)
+	return composeResult(t, path, rec.Code, want, rec.Body.Bytes())
 }
 
 // formValue reads a field's starting value from the Compose page.
@@ -311,7 +342,7 @@ func TestSendFailuresKeepTheFormAndSayWhy(t *testing.T) {
 
 func TestTooLargeIsRefusedInWords(t *testing.T) {
 	c := newTestWebmail(t)
-	res := c.compose(t, "/compose/send", url.Values{"to": {"eva@example.com"}},
+	res := c.composeDirect(t, "/compose/send", url.Values{"to": {"eva@example.com"}},
 		[]upload{{"huge.bin", make([]byte, 30<<20)}}, http.StatusRequestEntityTooLarge)
 	if res.OK || res.Field != "attachments" || !strings.Contains(res.Error, "25.0 MB") {
 		t.Errorf("%+v", res)
