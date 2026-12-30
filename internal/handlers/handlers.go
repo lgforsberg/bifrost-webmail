@@ -3,6 +3,8 @@ package handlers
 import (
 	"bytes"
 	"context"
+	"errors"
+	"fmt"
 	"html/template"
 	"log/slog"
 	"net/http"
@@ -158,6 +160,44 @@ func (h *Handlers) imapClient(ctx context.Context, acct *session.AccountSession)
 		return nil, err
 	}
 	return client, nil
+}
+
+// MaxWholeMessage is the largest message that is opened: read, answered,
+// forwarded, or searched for an attachment. Opening one means holding all
+// of it in memory, attachments included, so the mail server is asked how
+// large it is first. The limit is well above what Compose can send
+// (MaxComposeBytes, larger once encoded), so that whatever was written here
+// can be opened here. A variable so that tests need no 50 MB message.
+var MaxWholeMessage int64 = 50 << 20
+
+// tooLargeError says a message was not opened because of its size.
+type tooLargeError struct{ size int64 }
+
+func (e *tooLargeError) Error() string {
+	return fmt.Sprintf("the message is %s, and at most %s can be opened here", sizeLabel(e.size), sizeLabel(MaxWholeMessage))
+}
+
+// tooLarge is what the person is told about a message that is not opened
+// for its size, or "" when err is something else.
+func tooLarge(err error) string {
+	var e *tooLargeError
+	if !errors.As(err, &e) {
+		return ""
+	}
+	return fmt.Sprintf("This message is %s, which is more than can be opened here (%s). Another mail program can open it.", sizeLabel(e.size), sizeLabel(MaxWholeMessage))
+}
+
+// fetchMessage is FetchMessage for a message of reasonable size, and an
+// error that says so for one that is not.
+func fetchMessage(ctx context.Context, client *maillib.IMAPClient, folder string, uid uint32, peek bool) (*maillib.Message, error) {
+	size, err := client.MessageSize(ctx, folder, uid)
+	if err != nil {
+		return nil, err
+	}
+	if size > MaxWholeMessage {
+		return nil, &tooLargeError{size: size}
+	}
+	return client.FetchMessage(ctx, folder, uid, peek)
 }
 
 // accountConfig returns a mail-library AccountConfig for the active account.

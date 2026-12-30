@@ -111,7 +111,7 @@ func (h *Handlers) pendingApprovals(r *http.Request, client *maillib.IMAPClient,
 			To: formatAddressList(env.To), Cc: formatAddressList(env.Cc),
 			Date: formatDate(env.Date), DateISO: isoTime(env.Date),
 		}
-		msg, err := client.FetchMessage(ctx, folder, env.UID, true)
+		msg, err := fetchMessage(ctx, client, folder, env.UID, true)
 		if err != nil || len(msg.Warnings) > 0 {
 			if err != nil {
 				h.logger.Error("loading a draft for approval", "uid", env.UID, "err", err)
@@ -154,7 +154,7 @@ var errNotPending = errors.New("This draft is no longer waiting for approval, or
 // IMAP, with a different number, so this is what ties the click to what was
 // read. It returns the draft.
 func (h *Handlers) checkPending(ctx context.Context, client *maillib.IMAPClient, folder string, uid uint32, messageID string) (*maillib.Message, error) {
-	msg, err := client.FetchMessage(ctx, folder, uid, true)
+	msg, err := fetchMessage(ctx, client, folder, uid, true)
 	if err != nil || msg.MessageID == "" || msg.MessageID != messageID || !maillib.HasKeyword(msg.Flags, maillib.KeywordPendingApproval) {
 		return nil, errNotPending
 	}

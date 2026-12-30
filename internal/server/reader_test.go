@@ -2,8 +2,11 @@ package server
 
 import (
 	stdhtml "html"
+	"net/http"
 	"strings"
 	"testing"
+
+	"github.com/lgforsberg/bifrost-webmail/internal/handlers"
 )
 
 // A picture that is a part of the message is shown from that part, with
@@ -44,4 +47,47 @@ func TestTimesAreSentAsInstants(t *testing.T) {
 	reader := c.get(t, "/message/Work/1", "reader-pane")
 	mustContain(t, reader, `datetime="2020-12-29T22:30:00Z" data-when="full">29 Dec 2020 22:30 UTC</time>`)
 	mustNotContain(t, reader, "+0100")
+}
+
+// A message is asked for by size before it is opened, and one over the
+// limit is not loaded for reading, for its attachments or for a reply.
+func TestLargeMessagesAreNotOpened(t *testing.T) {
+	c := newTestWebmail(t)
+	c.newFolder(t, "Work")
+	c.seed(t, "Work", "From: Eva <eva@example.com>\r\nTo: lg@example.com\r\nSubject: Big\r\n"+
+		"Message-ID: <big-1@example.com>\r\nDate: Tue, 29 Dec 2026 11:00:00 +0100\r\n"+
+		"MIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=MM\r\n\r\n"+
+		"--MM\r\nContent-Type: text/plain\r\n\r\nThe words in the big message.\r\n"+
+		"--MM\r\nContent-Type: application/octet-stream\r\nContent-Disposition: attachment; filename=big.bin\r\n\r\n"+
+		strings.Repeat("0123456789abcdef", 256)+"\r\n--MM--\r\n")
+
+	// As it is, it opens.
+	mustContain(t, c.get(t, "/message/Work/1", "reader-pane"), "The words in the big message.", "big.bin")
+
+	old := handlers.MaxWholeMessage
+	handlers.MaxWholeMessage = 2048
+	t.Cleanup(func() { handlers.MaxWholeMessage = old })
+
+	reader := c.get(t, "/message/Work/1", "reader-pane")
+	mustContain(t, reader, "which is more than can be opened here")
+	mustNotContain(t, reader, "The words in the big message.")
+
+	resp, err := c.client.Get(c.base + "/attachment/Work/1/0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusRequestEntityTooLarge {
+		t.Errorf("attachment of a message over the limit: status %d, want 413", resp.StatusCode)
+	}
+
+	compose := c.get(t, "/compose?forward_folder=Work&forward_uid=1", "")
+	mustContain(t, compose, "which is more than can be opened here", "This starts empty.")
+	mustNotContain(t, compose, "The words in the big message.")
+
+	// A small one is still opened.
+	c.seed(t, "Work", "From: Eva <eva@example.com>\r\nTo: lg@example.com\r\nSubject: Small\r\n"+
+		"Message-ID: <small-1@example.com>\r\nDate: Tue, 29 Dec 2026 12:00:00 +0100\r\n"+
+		"Content-Type: text/plain\r\n\r\nShort.\r\n")
+	mustContain(t, c.get(t, "/message/Work/2", "reader-pane"), "Short.")
 }

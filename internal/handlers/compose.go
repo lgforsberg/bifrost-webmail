@@ -148,10 +148,11 @@ func (h *Handlers) ComposeForm(w http.ResponseWriter, r *http.Request) {
 	if cd.Mode != modeNew {
 		if err := h.startFrom(r.Context(), acct, cd, folder, uidParam); err != nil {
 			h.logger.Error("compose: loading the message to start from", "mode", cd.Mode, "err", err)
-			*cd = composeData{
-				Mode: modeNew, Heading: "Compose", MaxBytes: maxAttachmentBytes,
-				Notice: "The message could not be loaded, so this starts empty.",
+			notice := "The message could not be loaded, so this starts empty."
+			if text := tooLarge(err); text != "" {
+				notice = text + " This starts empty."
 			}
+			*cd = composeData{Mode: modeNew, Heading: "Compose", MaxBytes: maxAttachmentBytes, Notice: notice}
 		}
 	}
 
@@ -184,7 +185,7 @@ func (h *Handlers) startFrom(ctx context.Context, acct *session.AccountSession, 
 
 	// Peek: answering a message from the reader has already marked it
 	// read, and opening a draft should not.
-	msg, err := client.FetchMessage(ctx, folder, uid, true)
+	msg, err := fetchMessage(ctx, client, folder, uid, true)
 	if err != nil {
 		return err
 	}
@@ -318,9 +319,12 @@ func (h *Handlers) buildMessage(ctx context.Context, r *http.Request, acct *sess
 		if !ok || folder == "" {
 			return opts, &composeError{Field: "attachments", Msg: "The attachments to carry over could not be found."}
 		}
-		src, err := client.FetchMessage(ctx, folder, uid, true)
+		src, err := fetchMessage(ctx, client, folder, uid, true)
 		if err != nil {
 			h.logger.Error("compose: fetching carried attachments", "err", err)
+			if text := tooLarge(err); text != "" {
+				return opts, &composeError{Field: "attachments", Msg: text + " Remove the attachments carried over from it, or attach the files again."}
+			}
 			return opts, &composeError{Field: "attachments", Msg: "The message these attachments come from is no longer there. Remove them, or attach the files again."}
 		}
 		seen := map[int]bool{}

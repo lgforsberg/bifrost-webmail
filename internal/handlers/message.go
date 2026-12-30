@@ -75,8 +75,10 @@ func (h *Handlers) MessageView(w http.ResponseWriter, r *http.Request) {
 			}
 			reader.FolderDisplay, reader.FolderPath = view.List.FolderDisplay, view.List.FolderPath
 		}
-		if msg, err := client.FetchMessage(r.Context(), folder, uid, false); err != nil {
-			reader.Error = fmt.Sprintf("Could not load message: %v", err)
+		if msg, err := fetchMessage(r.Context(), client, folder, uid, false); err != nil {
+			if reader.Error = tooLarge(err); reader.Error == "" {
+				reader.Error = fmt.Sprintf("Could not load message: %v", err)
+			}
 		} else {
 			msg.Folder = folder
 			if msg.HTMLBody != "" {
@@ -250,8 +252,12 @@ func (h *Handlers) DownloadAttachment(w http.ResponseWriter, r *http.Request) {
 	defer client.Close()
 
 	// Peek: saving an attachment is not reading the message.
-	msg, err := client.FetchMessage(r.Context(), folder, uid, true)
+	msg, err := fetchMessage(r.Context(), client, folder, uid, true)
 	if err != nil {
+		if text := tooLarge(err); text != "" {
+			http.Error(w, text, http.StatusRequestEntityTooLarge)
+			return
+		}
 		http.Error(w, "message not found", http.StatusNotFound)
 		return
 	}
