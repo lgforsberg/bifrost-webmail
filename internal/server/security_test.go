@@ -205,7 +205,17 @@ func countSessions(t *testing.T, c *testWebmail) int {
 // numbers stay out of it, at debug level too.
 func TestLogNamesRoutesNotPaths(t *testing.T) {
 	var buf lockedBuffer
-	logger := slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	// Without the time: a timestamp has digits of its own, and now and then
+	// they are the message number looked for below.
+	logger := slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{
+		Level: slog.LevelDebug,
+		ReplaceAttr: func(groups []string, a slog.Attr) slog.Attr {
+			if len(groups) == 0 && a.Key == slog.TimeKey {
+				return slog.Attr{}
+			}
+			return a
+		},
+	}))
 	s := &Server{logger: logger}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /message/{folder}/{uid}", func(w http.ResponseWriter, r *http.Request) {})
