@@ -29,9 +29,10 @@ internal/
   handlers/          — page handlers (inbox, message, compose, search, settings)
   session/           — SQLite session store, encrypted credential storage
   sanitize/          — HTML email sanitization, plain-text links
-  discover/          — IMAP/SMTP auto-discovery by email domain
-modules/
-  mailhost/          — Optional Mail Host admin API integration
+  auth/              — sign-in, sessions per request, rate limit, same-origin and proxy-header checks
+  discover/          — which mail server an address signs in to (the sign-in policy)
+  netguard/          — "is this address on the public internet", for the image proxy and typed servers
+  config/            — TOML config and environment overrides
 templates/
   layouts/           — base HTML layout
   partials/          — sidebar, account bar, navigation
@@ -64,18 +65,19 @@ scripts/             — Tiptap bundler
 | Inbox & folders | Pagination ("Load more" appends rows in place), unread counts, htmx partials. Inbox, Drafts, Sent, Archive, Junk and Trash are found by what they are for (RFC 6154 special-use attributes, then conventional names such as Stalwart's "Sent Items", "Deleted Items" and "Junk Mail"), at `/sent`, `/archive`, `/junk`, `/trash`. Every other folder is listed as a tree in the sidebar's Folders section, with create/rename/delete; subfolders such as `Family/Photos` work in URLs. |
 | Moving mail | Select rows with their checkbox, Cmd/Ctrl-click or Shift-click, then drag them onto any folder in the sidebar, or use Move to… (also on the open message, and the only way on a phone), Archive or Delete. All of it goes through `POST /messages/move`; moved rows leave the list without a reload, the next message opens if the open one moved, and a toast says where things went. Delete moves to Trash; only deleting in Trash erases, after asking. Archive creates the Archive folder if the account has none. |
 | Message view | HTML sanitization + iframe `srcdoc` sandboxed with no scripts and no popups, auto-sizing iframe, attachment download, plain text with clickable links. Links in HTML mail are opened by `static/js/panes.js`: web addresses in a new tab with no opener and no referrer, `mailto:` in Compose, `#` links by scrolling; any other scheme (`javascript:` included, however disguised) does nothing. |
-| Remote images | Hidden by default, since loading them tells the sender when (and roughly where) a message was read. A note above the message offers Show images, which reloads it with `?images=1` so its images, backgrounds and CSS `url()`s go through the image proxy. `srcset` is always dropped. |
+| Remote images | Hidden by default, since loading them tells the sender when (and roughly where) a message was read. A note above the message offers Show images, which reloads it with `?images=1` so its images, backgrounds and CSS `url()`s go through the image proxy. `srcset` is always dropped. What enforces this is a content security policy inside the message's frame: nothing loads from the network at all (inline styles and `data:` images only) until images are shown, and then only from the image proxy. So fonts, stylesheets and addresses written in ways the rewriting does not recognise stay out too. |
 | Compose | Tiptap rich text (bold, italic, headings, lists, links, tables, code blocks), file attachments, drag-drop, Cc/Bcc toggle |
 | Reply/forward | Reply, reply all, forward — quoted content, correct threading headers |
 | Search | Server-side IMAP search by sender, subject, body, date, flags |
-| Multi-account | Vertical account bar, shown once there are two or more accounts (with one, "Add account" sits in the sidebar footer), per-account independent sessions. Add/remove/switch with full page reload via `HX-Redirect`. IMAP/SMTP auto-discovery. |
+| Sign-in | An installation serves one mail server, named under `[mail]`. The login form asks for an address and a password, and the password is checked against that server and no other; nothing a visitor types chooses where it goes. With `allow_other_servers = true` the webmail also works as a client for other providers: a few large ones are recognised by exact domain or by their mail exchangers, and "Server settings" lets people type a server, which must be a public host on a mail port and is always encrypted. Addresses in `domains` use the configured server regardless. |
+| Multi-account | Vertical account bar, shown once there are two or more accounts (with one, "Add account" sits in the sidebar footer), per-account independent sessions. Add/remove/switch with full page reload via `HX-Redirect`. |
 | Real-time | SSE with periodic IMAP polling, live unread counts, new mail notifications |
 | Approval flow | `$PendingApproval` IMAP keyword, review/approve/reject UI for agent-drafted mail |
 | Keyboard shortcuts | `j`/`k` navigate, `Enter` open, `x` select, `Esc` clear selection, `g`+`i`/`d`/`s`/`a`/`j`/`t` go to Inbox/Drafts/Sent/Archive/Junk/Trash, `c` compose, `r` reply, `a` reply all, `f` forward, `e` archive, `v` move, `#` delete (on the selection when there is one, otherwise the open message), `?` all shortcuts |
 | Dark/light mode | OS preference as default, manual toggle, `localStorage` persistence, no FOUC |
-| Sessions | Per-account independent sessions in SQLite with NaCl secretbox credential encryption |
+| Sessions | Per-account independent sessions in SQLite (WAL, checked at startup) with NaCl secretbox credential encryption. Only the account in use is kept alive. A session for a server the installation no longer signs people in to ends on its next request. If the session store cannot be read the answer is 503, not the login page. |
 | Static assets | Embedded in the binary. Templates link them with `{{asset "css/base.css"}}`, which appends a content hash (`?v=…`); hashed URLs are cached for a year, anything else revalidates by ETag. A deploy reaches browsers on the next page load. |
-| Security | CSRF tokens per active session, login rate limiting, HTML email sanitization, CSP headers (from the Nginx config). The remote image proxy fetches only from public addresses (checked at connect time, so DNS and redirects can't reach internal services) and passes on images only, never SVG, with `nosniff` and a sandboxing CSP. |
+| Security | CSRF tokens per active session; sign-in and sign-out accept requests from the webmail's own pages only (`Sec-Fetch-Site` / `Origin`). Login rate limiting per client address. The application sends its own security headers (CSP, `nosniff`, `X-Frame-Options`, `Referrer-Policy`) and `Cache-Control: no-store` on everything behind the login, and keeps no pages in `localStorage`. `X-Real-IP`, `X-Forwarded-For` and `X-Forwarded-Proto` are believed only from this machine or `trusted_proxies`. The image proxy fetches only addresses the webmail signed for the session that opened the message, only from public addresses (checked at connect time, so DNS and redirects can't reach internal services), and passes on images only, never SVG, with `nosniff` and a sandboxing CSP. |
 
 ## Configuration
 
@@ -92,15 +94,12 @@ session_idle_timeout_days = 7
 session_absolute_timeout_days = 30
 login_rate_limit_per_min = 10
 
-[mailhost]
-enabled = false
-api_addr = "http://127.0.0.1:8091"
-admin_key = ""
-webmail_url = "https://webmail.example.com"
-provider_name = "Bifrost Mail"
-admin_emails = []
-show_security = false
-domains = ["example.com"]
+# Reverse proxies on other machines whose forwarding headers to believe.
+# This machine always is.
+trusted_proxies = []
+
+# The mail server people sign in to.
+[mail]
 imap_host = "mail.example.com"
 smtp_host = "mail.example.com"
 ```
@@ -113,17 +112,26 @@ smtp_host = "mail.example.com"
 | `session_key` | `SESSION_KEY` | (ephemeral) | 64-char hex key (32 bytes) for session encryption |
 | `session_idle_timeout_days` | — | `7` | Session idle timeout |
 | `session_absolute_timeout_days` | — | `30` | Session absolute timeout |
-| `login_rate_limit_per_min` | — | `10` | Max login attempts per IP per minute |
-| `mailhost.enabled` | — | `false` | Enable optional Mail Host management module |
-| `mailhost.api_addr` | — | `http://127.0.0.1:8091` | Mail Host API address |
-| `mailhost.admin_key` | `MAILHOST_ADMIN_KEY` | — | Mail Host admin API key (also enables module) |
-| `mailhost.webmail_url` | `WEBMAIL_BASE_URL` | — | Public webmail base URL |
-| `mailhost.provider_name` | `MAILHOST_PROVIDER_NAME` | — | Optional provider label shown on Settings page |
-| `mailhost.admin_emails` | `MAILHOST_ADMIN_EMAILS` | `[]` | Comma-separated mailboxes granted the admin console |
-| `mailhost.show_security` | — | `false` | Show per-account Heimdal security panel |
-| `mailhost.domains` | `MAILHOST_DOMAINS` | `[]` | Domains mapped to `imap_host` / `smtp_host` for email+password login |
-| `mailhost.imap_host` | `MAILHOST_IMAP_HOST` | — | Default/discovered IMAPS (`993`) host |
-| `mailhost.smtp_host` | `MAILHOST_SMTP_HOST` | — | Default/discovered SMTPS (`465`) host |
+| `login_rate_limit_per_min` | — | `10` | Max failed login attempts per client address per minute |
+| `trusted_proxies` | — | `[]` | Networks (CIDR or address) whose `X-Real-IP`, `X-Forwarded-For` and `X-Forwarded-Proto` are believed, besides this machine |
+| `mail.imap_host` | `MAIL_IMAP_HOST` | — | The IMAP server people sign in to. Without one (and without `allow_other_servers`) nobody can sign in, and the login page says so |
+| `mail.imap_port` | — | `993` | `143` with `starttls` |
+| `mail.imap_encryption` | — | `tls` | `tls`, `starttls`, or `none` for a server on the same machine |
+| `mail.smtp_host` | `MAIL_SMTP_HOST` | `imap_host` | The SMTP server mail is sent through |
+| `mail.smtp_port` | — | `587` | `465` with `tls` |
+| `mail.smtp_encryption` | — | `starttls` | `starttls`, `tls` or `none` |
+| `mail.allow_other_servers` | — | `false` | Also sign people in to other providers: detection by domain and mail exchanger, and typed "Server settings". Meant for a personal installation, not for one that serves other people's mailboxes |
+| `mail.domains` | `MAIL_DOMAINS` | `[]` | With `allow_other_servers`: domains whose addresses always use the server above, whatever is typed |
+
+### Upgrading from the Mail Host module
+
+Earlier versions had an optional Mail Host module (`[mailhost]` with `enabled`, `admin_key`, an admin console and one-time login links). It is gone. A config that still has the section keeps working: `mailhost.imap_host`, `mailhost.smtp_host` and `mailhost.domains` (and the `MAILHOST_IMAP_HOST`, `MAILHOST_SMTP_HOST`, `MAILHOST_DOMAINS` variables) are read as defaults for `[mail]`, the other keys are ignored, and startup logs a warning if the module was switched on.
+
+What changes for an existing installation: the login form no longer offers "Server settings" and no longer detects other providers unless `allow_other_servers` is set, and sessions for any server other than the configured one end.
+
+### Reverse proxy
+
+`deploy/nginx-webmail.conf` is a sample. The proxy should pass `Host`, `X-Real-IP` and `X-Forwarded-Proto`. The application sends the security headers itself, so the proxy does not need to; if it adds a Content-Security-Policy of its own, both apply.
 
 ## License
 

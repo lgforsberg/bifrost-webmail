@@ -1,8 +1,8 @@
 package handlers
 
 import (
+	"errors"
 	"net/http"
-	"strconv"
 
 	maillib "github.com/lgforsberg/bifrost/mail"
 )
@@ -50,9 +50,8 @@ func (h *Handlers) ApproveMessage(w http.ResponseWriter, r *http.Request) {
 	sess := sessionFromContext(r.Context())
 	acct := &sess.Accounts[sess.ActiveIdx]
 
-	uidStr := r.FormValue("uid")
-	uid, err := strconv.ParseUint(uidStr, 10, 32)
-	if err != nil {
+	uid, ok := parseUID(r.FormValue("uid"))
+	if !ok {
 		http.Error(w, "invalid uid", http.StatusBadRequest)
 		return
 	}
@@ -65,7 +64,7 @@ func (h *Handlers) ApproveMessage(w http.ResponseWriter, r *http.Request) {
 	defer client.Close()
 
 	cfg := h.accountConfig(acct)
-	if _, err := maillib.SendDraft(r.Context(), cfg, client, uint32(uid), h.logger); err != nil {
+	if _, err := maillib.SendDraft(r.Context(), cfg, client, uid, h.logger); err != nil {
 		h.logger.Error("approve send failed", "err", err)
 		http.Error(w, "send failed: "+err.Error(), http.StatusInternalServerError)
 		return
@@ -84,9 +83,8 @@ func (h *Handlers) RejectMessage(w http.ResponseWriter, r *http.Request) {
 	sess := sessionFromContext(r.Context())
 	acct := &sess.Accounts[sess.ActiveIdx]
 
-	uidStr := r.FormValue("uid")
-	uid, err := strconv.ParseUint(uidStr, 10, 32)
-	if err != nil {
+	uid, ok := parseUID(r.FormValue("uid"))
+	if !ok {
 		http.Error(w, "invalid uid", http.StatusBadRequest)
 		return
 	}
@@ -103,9 +101,12 @@ func (h *Handlers) RejectMessage(w http.ResponseWriter, r *http.Request) {
 	}
 	defer client.Close()
 
-	if err := client.DeleteMessage(r.Context(), folder, uint32(uid)); err != nil {
-		h.logger.Error("reject delete failed", "err", err)
-		http.Error(w, "delete failed", http.StatusInternalServerError)
+	// A rejected draft goes to Trash like any deleted message, so a
+	// rejection by mistake can be undone. permanent is never set here: a
+	// draft that somehow sits in Trash already is left where it is.
+	if _, err := h.trashMessages(r.Context(), client, folder, []uint32{uid}, false); err != nil && !errors.Is(err, errAlreadyInTrash) {
+		h.logger.Error("reject: moving draft to Trash", "err", err)
+		http.Error(w, "The draft could not be moved to Trash", http.StatusInternalServerError)
 		return
 	}
 

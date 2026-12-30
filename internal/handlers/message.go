@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"mime"
 	"net/http"
-	"strconv"
 
 	"github.com/lgforsberg/bifrost-webmail/internal/sanitize"
 	maillib "github.com/lgforsberg/bifrost/mail"
@@ -28,8 +27,8 @@ type messageViewData struct {
 // clicking through.
 func (h *Handlers) MessageView(w http.ResponseWriter, r *http.Request) {
 	folder := r.PathValue("folder")
-	uid, err := strconv.ParseUint(r.PathValue("uid"), 10, 32)
-	if err != nil {
+	uid, ok := parseUID(r.PathValue("uid"))
+	if !ok {
 		http.Error(w, "invalid uid", http.StatusBadRequest)
 		return
 	}
@@ -68,21 +67,24 @@ func (h *Handlers) MessageView(w http.ResponseWriter, r *http.Request) {
 			}
 			reader.FolderDisplay, reader.FolderPath = view.List.FolderDisplay, view.List.FolderPath
 		}
-		if msg, err := client.FetchMessage(r.Context(), folder, uint32(uid), false); err != nil {
+		if msg, err := client.FetchMessage(r.Context(), folder, uid, false); err != nil {
 			reader.Error = fmt.Sprintf("Could not load message: %v", err)
 		} else {
 			msg.Folder = folder
 			if msg.HTMLBody != "" {
 				msg.HTMLBody = sanitize.HTML(msg.HTMLBody)
 				reader.ImagesShown = r.URL.Query().Get("images") == "1"
-				msg.HTMLBody, reader.RemoteImages = sanitize.RemoteImages(msg.HTMLBody, "/proxy/image", reader.ImagesShown)
+				msg.HTMLBody, reader.RemoteImages = sanitize.RemoteImages(msg.HTMLBody, reader.ImagesShown, func(address string) string {
+					return h.imageProxyURL(sess, address)
+				})
+				msg.HTMLBody = messageFrame(msg.HTMLBody, r, reader.ImagesShown)
 			}
 			reader.Message = msg
 			title = msg.Subject
 		}
 		// Load the list after the message so the row already shows as read.
 		if view.List != nil {
-			h.loadList(r.Context(), client, view.List, uint32(uid))
+			h.loadList(r.Context(), client, view.List, uid)
 		}
 	}
 
@@ -92,6 +94,44 @@ func (h *Handlers) MessageView(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.render(w, r, "mail.html", data)
+}
+
+// messageFrame puts a content security policy in front of a message's HTML,
+// for the frame it is shown in. The policy is what keeps a message from
+// reaching the network: nothing loads at all, except inline styles, images
+// carried in the message itself and, once the reader asked for images, the
+// image proxy. Finding and rewriting remote addresses (sanitize.RemoteImages)
+// is done for the reader's convenience; whatever it misses, a font, a
+// stylesheet, an address written in a way it does not know, stops here.
+//
+// The frame also inherits the page's own policy, and both apply.
+func messageFrame(body string, r *http.Request, imagesShown bool) string {
+	img := "data:"
+	if imagesShown {
+		img += proxySources(r.Host)
+	}
+	return `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src ` +
+		img + `; form-action 'none'; base-uri 'none'">` + body
+}
+
+// proxySources names the image proxy, and only it, as a place images may
+// come from. A policy cannot say "this site, that path" without the site's
+// name, so it is taken from the request, for both schemes since the
+// application cannot always tell which the browser used. A name that is not
+// plainly a host name yields nothing, and images stay out.
+func proxySources(host string) string {
+	if host == "" || len(host) > 255 {
+		return ""
+	}
+	for _, c := range host {
+		switch {
+		case c >= 'a' && c <= 'z', c >= 'A' && c <= 'Z', c >= '0' && c <= '9':
+		case c == '.' || c == '-' || c == ':' || c == '[' || c == ']':
+		default:
+			return ""
+		}
+	}
+	return " http://" + host + imageProxyPath + " https://" + host + imageProxyPath
 }
 
 func (h *Handlers) MarkRead(w http.ResponseWriter, r *http.Request) {
@@ -106,37 +146,10 @@ func (h *Handlers) MarkUnread(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// DeleteMessage moves the message to Trash. Only a message already in Trash
-// is erased for good, as in every other mail client.
-func (h *Handlers) DeleteMessage(w http.ResponseWriter, r *http.Request) {
-	h.flagAction(w, r, func(client *maillib.IMAPClient, folder string, uid uint32) error {
-		_, err := maillib.TrashMessages(r.Context(), client, folder, []uint32{uid})
-		return err
-	})
-}
-
-func (h *Handlers) MoveMessage(w http.ResponseWriter, r *http.Request) {
-	target := r.FormValue("target")
-	if target == "" {
-		http.Error(w, "target folder required", http.StatusBadRequest)
-		return
-	}
-	h.flagAction(w, r, func(client *maillib.IMAPClient, folder string, uid uint32) error {
-		return client.MoveMessage(r.Context(), uid, folder, target)
-	})
-}
-
-func (h *Handlers) ArchiveMessage(w http.ResponseWriter, r *http.Request) {
-	h.flagAction(w, r, func(client *maillib.IMAPClient, folder string, uid uint32) error {
-		return maillib.Archive(r.Context(), client, folder, []uint32{uid})
-	})
-}
-
 func (h *Handlers) flagAction(w http.ResponseWriter, r *http.Request, action func(*maillib.IMAPClient, string, uint32) error) {
 	folder := r.PathValue("folder")
-	uidStr := r.PathValue("uid")
-	uid, err := strconv.ParseUint(uidStr, 10, 32)
-	if err != nil {
+	uid, ok := parseUID(r.PathValue("uid"))
+	if !ok {
 		http.Error(w, "invalid uid", http.StatusBadRequest)
 		return
 	}
@@ -151,7 +164,7 @@ func (h *Handlers) flagAction(w http.ResponseWriter, r *http.Request, action fun
 	}
 	defer client.Close()
 
-	if err := action(client, folder, uint32(uid)); err != nil {
+	if err := action(client, folder, uid); err != nil {
 		h.logger.Error("message action", "folder", folder, "uid", uid, "err", err)
 		http.Error(w, "action failed", http.StatusInternalServerError)
 		return
@@ -163,11 +176,9 @@ func (h *Handlers) flagAction(w http.ResponseWriter, r *http.Request, action fun
 
 func (h *Handlers) DownloadAttachment(w http.ResponseWriter, r *http.Request) {
 	folder := r.PathValue("folder")
-	uidStr := r.PathValue("uid")
 	filename := r.PathValue("filename")
-
-	uid, err := strconv.ParseUint(uidStr, 10, 32)
-	if err != nil {
+	uid, ok := parseUID(r.PathValue("uid"))
+	if !ok {
 		http.Error(w, "invalid uid", http.StatusBadRequest)
 		return
 	}
@@ -182,7 +193,7 @@ func (h *Handlers) DownloadAttachment(w http.ResponseWriter, r *http.Request) {
 	}
 	defer client.Close()
 
-	msg, err := client.FetchMessage(r.Context(), folder, uint32(uid), true)
+	msg, err := client.FetchMessage(r.Context(), folder, uid, true)
 	if err != nil {
 		http.Error(w, "message not found", http.StatusNotFound)
 		return

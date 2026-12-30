@@ -1,27 +1,90 @@
 package handlers
 
 import (
-	"encoding/json"
-	"fmt"
+	"errors"
 	"net/http"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/lgforsberg/bifrost-webmail/internal/auth"
 	"github.com/lgforsberg/bifrost-webmail/internal/discover"
 	"github.com/lgforsberg/bifrost-webmail/internal/session"
 )
 
 const cookieName = "webmail_sessions"
 
+// loginData is what login.html and add_account.html are given.
+type loginData struct {
+	Error string
+	// ServerSettings shows the fields for naming a mail server, which
+	// exist only when the installation allows servers other than its own.
+	ServerSettings bool
+	// NoServer says the installation cannot sign anyone in as configured.
+	NoServer bool
+	Email    string
+}
+
+func (h *Handlers) loginData(msg, email string) *loginData {
+	p := h.auth.Policy()
+	return &loginData{
+		Error:          msg,
+		ServerSettings: p.AllowOther,
+		NoServer:       !p.AllowOther && !p.HasServer(),
+		Email:          email,
+	}
+}
+
 func (h *Handlers) LoginPage(w http.ResponseWriter, r *http.Request) {
-	if sess := h.auth.SessionFromRequest(r); sess != nil {
+	if sess, _ := h.auth.SessionFromRequest(r); sess != nil {
 		http.Redirect(w, r, "/", http.StatusSeeOther)
 		return
 	}
-
-	data := h.page(r, "Sign in", "", nil)
+	data := h.page(r, "Sign in", "", h.loginData("", ""))
 	h.render(w, r, "login.html", data)
+}
+
+// accountFromForm reads a sign-in form. Where the account's mail lives is
+// the policy's decision (internal/discover): the server fields of the form
+// count only when the installation allows other servers, and then only
+// after being checked.
+func (h *Handlers) accountFromForm(r *http.Request) (session.AccountSession, error) {
+	email := strings.TrimSpace(r.FormValue("email"))
+	password := r.FormValue("password")
+	if email == "" || password == "" {
+		return session.AccountSession{}, errMissingCredentials
+	}
+
+	var custom *discover.ServerConfig
+	if host := strings.TrimSpace(r.FormValue("imap_host")); host != "" {
+		custom = &discover.ServerConfig{IMAPHost: host, SMTPHost: r.FormValue("smtp_host")}
+		custom.IMAPPort, _ = strconv.Atoi(r.FormValue("imap_port"))
+		custom.SMTPPort, _ = strconv.Atoi(r.FormValue("smtp_port"))
+	}
+	return h.auth.Account(r.Context(), email, password, custom)
+}
+
+var errMissingCredentials = errors.New("email and password are required")
+
+// signInError turns a failed sign-in into what the person is told. A wrong
+// password and a mail server that is down read the same on purpose.
+func signInError(err error) string {
+	switch {
+	case errors.Is(err, errMissingCredentials):
+		return "Email and password are required"
+	case errors.Is(err, discover.ErrBadAddress):
+		return "That is not an email address"
+	case errors.Is(err, discover.ErrNoServer):
+		return "This webmail has no mail server configured"
+	case errors.Is(err, discover.ErrUnknown):
+		return "Could not find the mail server for this address. Enter the server settings."
+	case errors.Is(err, discover.ErrBadServer):
+		return "Those server settings are not allowed: " + strings.TrimPrefix(err.Error(), discover.ErrBadServer.Error()+": ")
+	case errors.Is(err, auth.ErrRateLimited):
+		return "Too many attempts. Wait a minute and try again."
+	default:
+		return "Invalid email or password"
+	}
 }
 
 func (h *Handlers) LoginSubmit(w http.ResponseWriter, r *http.Request) {
@@ -29,174 +92,40 @@ func (h *Handlers) LoginSubmit(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "bad request", http.StatusBadRequest)
 		return
 	}
+	email := strings.TrimSpace(r.FormValue("email"))
 
-	email := r.FormValue("email")
-	password := r.FormValue("password")
-	imapHost := r.FormValue("imap_host")
-	imapPortStr := r.FormValue("imap_port")
-	smtpHost := r.FormValue("smtp_host")
-	smtpPortStr := r.FormValue("smtp_port")
-
-	if email == "" || password == "" {
-		h.loginError(w, r, "Email and password are required")
+	acct, err := h.accountFromForm(r)
+	if err != nil {
+		h.loginError(w, r, signInError(err), email)
 		return
-	}
-
-	imapPort := 0
-	if imapPortStr != "" {
-		if p, err := strconv.Atoi(imapPortStr); err == nil {
-			imapPort = p
-		}
-	}
-
-	smtpPort := 0
-	if smtpPortStr != "" {
-		if p, err := strconv.Atoi(smtpPortStr); err == nil {
-			smtpPort = p
-		}
-	}
-
-	imapEncrypt := r.FormValue("imap_encrypt")
-	smtpEncrypt := r.FormValue("smtp_encrypt")
-
-	if imapHost == "" {
-		disc, err := discover.Discover(email)
-		if err == nil {
-			imapHost = disc.IMAPHost
-			imapPort = disc.IMAPPort
-			imapEncrypt = disc.IMAPEncrypt
-			smtpHost = disc.SMTPHost
-			smtpPort = disc.SMTPPort
-			smtpEncrypt = disc.SMTPEncrypt
-		} else {
-			h.loginError(w, r, "Could not detect mail server. Please enter server settings manually.")
-			return
-		}
-	}
-
-	if imapPort == 0 {
-		imapPort = 993
-	}
-	if smtpPort == 0 {
-		smtpPort = 587
-	}
-	if smtpHost == "" {
-		smtpHost = imapHost
-	}
-	if imapEncrypt == "" {
-		imapEncrypt = "tls"
-	}
-	if smtpEncrypt == "" {
-		smtpEncrypt = "starttls"
-	}
-
-	acct := session.AccountSession{
-		Email:       email,
-		IMAPHost:    imapHost,
-		IMAPPort:    imapPort,
-		IMAPEncrypt: imapEncrypt,
-		SMTPHost:    smtpHost,
-		SMTPPort:    smtpPort,
-		SMTPEncrypt: smtpEncrypt,
-		Username:    email,
-		Password:    password,
-		IsMailHost:  discover.IsMailHostDomain(email),
 	}
 
 	sess, err := h.auth.Login(r.Context(), r, acct)
 	if err != nil {
-		h.logger.Debug("login failed", "email", email, "err", err)
-		h.loginError(w, r, "Invalid email or password")
+		// Without the address: a mistyped one is often a password.
+		h.logger.Info("login failed", "ip", auth.ClientIP(r), "err", err)
+		h.loginError(w, r, signInError(err), email)
 		return
 	}
 
 	addSessionID(w, r, sess.ID, h.store, sess.Account.Email)
 	http.Redirect(w, r, "/", http.StatusSeeOther)
-}
-
-func (h *Handlers) TokenLogin(w http.ResponseWriter, r *http.Request) {
-	token := r.PathValue("token")
-	if token == "" {
-		http.Redirect(w, r, "/login", http.StatusSeeOther)
-		return
-	}
-
-	if !h.cfg.MailHost.Enabled || h.cfg.MailHost.APIAddr == "" {
-		h.loginError(w, r, "Login links are not available on this server")
-		return
-	}
-
-	acct, err := h.validateMailHostToken(token)
-	if err != nil {
-		h.logger.Debug("token login failed", "err", err)
-		h.loginError(w, r, "Invalid or expired login link")
-		return
-	}
-
-	sess, err := h.store.Create(*acct)
-	if err != nil {
-		h.logger.Error("create session from token", "err", err)
-		h.loginError(w, r, "Could not create session")
-		return
-	}
-
-	addSessionID(w, r, sess.ID, h.store, sess.Account.Email)
-	http.Redirect(w, r, "/", http.StatusSeeOther)
-}
-
-func (h *Handlers) validateMailHostToken(token string) (*session.AccountSession, error) {
-	url := h.cfg.MailHost.APIAddr + "/auth/validate-token/" + token
-
-	resp, err := http.Get(url)
-	if err != nil {
-		return nil, fmt.Errorf("validate token: %w", err)
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("token validation failed (status %d)", resp.StatusCode)
-	}
-
-	var result struct {
-		Email       string `json:"email"`
-		DisplayName string `json:"displayName"`
-		Password    string `json:"password"`
-		IMAPHost    string `json:"imapHost"`
-		IMAPPort    int    `json:"imapPort"`
-		IMAPEncrypt string `json:"imapEncrypt"`
-		SMTPHost    string `json:"smtpHost"`
-		SMTPPort    int    `json:"smtpPort"`
-		SMTPEncrypt string `json:"smtpEncrypt"`
-	}
-	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
-		return nil, fmt.Errorf("decode token response: %w", err)
-	}
-
-	return &session.AccountSession{
-		Email:       result.Email,
-		DisplayName: result.DisplayName,
-		IMAPHost:    result.IMAPHost,
-		IMAPPort:    result.IMAPPort,
-		IMAPEncrypt: result.IMAPEncrypt,
-		SMTPHost:    result.SMTPHost,
-		SMTPPort:    result.SMTPPort,
-		SMTPEncrypt: result.SMTPEncrypt,
-		Username:    result.Email,
-		Password:    result.Password,
-		IsMailHost:  true,
-	}, nil
 }
 
 func (h *Handlers) Logout(w http.ResponseWriter, r *http.Request) {
 	for _, id := range getSessionIDs(r) {
-		h.store.Delete(id)
+		if err := h.store.Delete(id); err != nil {
+			// The cookie goes either way, but a session that could not be
+			// removed is still valid for whoever holds its ID.
+			h.logger.Error("sign-out could not delete a session", "err", err)
+		}
 	}
 	clearSessionsCookie(w, r)
 	http.Redirect(w, r, "/login", http.StatusSeeOther)
 }
 
-func (h *Handlers) loginError(w http.ResponseWriter, r *http.Request, msg string) {
-	data := h.page(r, "Sign in", "", map[string]string{"Error": msg})
+func (h *Handlers) loginError(w http.ResponseWriter, r *http.Request, msg, email string) {
+	data := h.page(r, "Sign in", "", h.loginData(msg, email))
 	w.WriteHeader(http.StatusUnauthorized)
 	h.render(w, r, "login.html", data)
 }
@@ -204,10 +133,6 @@ func (h *Handlers) loginError(w http.ResponseWriter, r *http.Request, msg string
 // --- Cookie helpers for comma-separated session IDs ---
 // Session IDs are hex tokens, so commas are safe delimiters.
 // (JSON arrays with double quotes are rejected by Go's net/http cookie parser.)
-
-func isHTTPS(r *http.Request) bool {
-	return r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https")
-}
 
 func getSessionIDs(r *http.Request) []string {
 	cookie, err := r.Cookie(cookieName)
@@ -223,7 +148,7 @@ func setSessionsCookie(w http.ResponseWriter, r *http.Request, ids []string) {
 		Value:    strings.Join(ids, ","),
 		Path:     "/",
 		HttpOnly: true,
-		Secure:   isHTTPS(r),
+		Secure:   auth.IsHTTPS(r),
 		SameSite: http.SameSiteLaxMode,
 		MaxAge:   30 * 24 * 3600,
 	})
@@ -277,7 +202,7 @@ func clearSessionsCookie(w http.ResponseWriter, r *http.Request) {
 		Value:    "",
 		Path:     "/",
 		HttpOnly: true,
-		Secure:   isHTTPS(r),
+		Secure:   auth.IsHTTPS(r),
 		SameSite: http.SameSiteLaxMode,
 		Expires:  time.Unix(0, 0),
 		MaxAge:   -1,

@@ -12,8 +12,8 @@ import (
 
 	"github.com/lgforsberg/bifrost-webmail/internal/auth"
 	"github.com/lgforsberg/bifrost-webmail/internal/config"
+	"github.com/lgforsberg/bifrost-webmail/internal/discover"
 	"github.com/lgforsberg/bifrost-webmail/internal/handlers"
-	"github.com/lgforsberg/bifrost-webmail/internal/module"
 	"github.com/lgforsberg/bifrost-webmail/internal/sanitize"
 	"github.com/lgforsberg/bifrost-webmail/internal/session"
 )
@@ -25,20 +25,23 @@ type Server struct {
 	logger     *slog.Logger
 	pages      map[string]*template.Template
 	assets     *assets
-	modules    *module.Registry
 	templateFS embed.FS
 	staticFS   embed.FS
 }
 
 func New(cfg *config.Config, store *session.Store, logger *slog.Logger, templateFS, staticFS embed.FS) *Server {
-	a := auth.New(store, cfg.LoginRateLimit, logger)
+	m := cfg.Mail
+	policy := discover.New(discover.ServerConfig{
+		IMAPHost: m.IMAPHost, IMAPPort: m.IMAPPort, IMAPEncrypt: m.IMAPEncryption,
+		SMTPHost: m.SMTPHost, SMTPPort: m.SMTPPort, SMTPEncrypt: m.SMTPEncryption,
+	}, m.Domains, m.AllowOtherServers)
+	a := auth.New(store, policy, cfg.LoginRateLimit, logger)
 
 	s := &Server{
 		cfg:        cfg,
 		store:      store,
 		auth:       a,
 		logger:     logger,
-		modules:    module.NewRegistry(),
 		templateFS: templateFS,
 		staticFS:   staticFS,
 	}
@@ -48,38 +51,7 @@ func New(cfg *config.Config, store *session.Store, logger *slog.Logger, template
 		panic("fingerprinting static assets: " + err.Error())
 	}
 	s.loadTemplates()
-	s.modules.SetAPI(s)
 	return s
-}
-
-// ModuleAPI implementation — allows modules to query session data.
-
-func (s *Server) CurrentAccountEmail(r *http.Request) string {
-	sess := session.FromContext(r.Context())
-	if sess == nil {
-		return ""
-	}
-	return sess.Accounts[sess.ActiveIdx].Email
-}
-
-func (s *Server) IsMailHostAccount(r *http.Request) bool {
-	sess := session.FromContext(r.Context())
-	if sess == nil {
-		return false
-	}
-	return sess.Accounts[sess.ActiveIdx].IsMailHost
-}
-
-func (s *Server) CSRFToken(r *http.Request) string {
-	sess := session.FromContext(r.Context())
-	if sess == nil {
-		return ""
-	}
-	return sess.CSRFToken
-}
-
-func (s *Server) Modules() *module.Registry {
-	return s.modules
 }
 
 func (s *Server) Handler() http.Handler {
@@ -89,12 +61,13 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("GET /static/", http.StripPrefix("/static/", s.assets))
 
 	// Auth routes (no session required)
-	h := handlers.New(s.cfg, s.store, s.auth, s.pages, s.modules, s.logger)
+	h := handlers.New(s.cfg, s.store, s.auth, s.pages, s.logger)
 
+	// Signing in and out have no session to carry a CSRF token, so they
+	// take requests from this site's own pages only.
 	mux.HandleFunc("GET /login", h.LoginPage)
-	mux.HandleFunc("POST /login", h.LoginSubmit)
-	mux.HandleFunc("POST /logout", h.Logout)
-	mux.HandleFunc("GET /auth/token/{token}", h.TokenLogin)
+	mux.HandleFunc("POST /login", s.sameOrigin(h.LoginSubmit))
+	mux.HandleFunc("POST /logout", s.sameOrigin(h.Logout))
 
 	// App routes (session required)
 	mux.HandleFunc("GET /{$}", s.requireAuth(h.Inbox))
@@ -122,9 +95,6 @@ func (s *Server) Handler() http.Handler {
 	// Message actions
 	mux.HandleFunc("POST /message/{folder}/{uid}/read", s.requireAuth(s.requireCSRF(h.MarkRead)))
 	mux.HandleFunc("POST /message/{folder}/{uid}/unread", s.requireAuth(s.requireCSRF(h.MarkUnread)))
-	mux.HandleFunc("POST /message/{folder}/{uid}/delete", s.requireAuth(s.requireCSRF(h.DeleteMessage)))
-	mux.HandleFunc("POST /message/{folder}/{uid}/move", s.requireAuth(s.requireCSRF(h.MoveMessage)))
-	mux.HandleFunc("POST /message/{folder}/{uid}/archive", s.requireAuth(s.requireCSRF(h.ArchiveMessage)))
 	mux.HandleFunc("POST /messages/move", s.requireAuth(s.requireCSRF(h.MoveMessages)))
 
 	// Folder management
@@ -141,15 +111,12 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /events", s.requireAuth(h.Events))
 
 	// Image proxy for HTML emails
-	mux.HandleFunc("GET /proxy/image", s.requireAuth(h.ImageProxy))
+	mux.HandleFunc("GET /proxy/image/{sig}", s.requireAuth(h.ImageProxy))
 
 	// Attachment download
 	mux.HandleFunc("GET /attachment/{folder}/{uid}/{filename}", s.requireAuth(h.DownloadAttachment))
 
-	// Module routes
-	s.modules.RegisterRoutes(mux, s.requireAuth, s.requireCSRF)
-
-	return s.recoverMiddleware(s.requestLog(mux))
+	return s.recoverMiddleware(s.securityHeaders(s.requestLog(mux)))
 }
 
 func (s *Server) loadTemplates() {
@@ -232,7 +199,16 @@ func (s *Server) loadTemplates() {
 
 func (s *Server) requireAuth(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		sess := s.auth.SessionFromRequest(r)
+		sess, err := s.auth.SessionFromRequest(r)
+		if err != nil {
+			// The session store failed. That is not the same as being
+			// signed out: sending the person to the login page would lose
+			// what they were doing, a message being sent for one.
+			s.logger.Error("reading session", "err", err)
+			w.Header().Set("Retry-After", "2")
+			http.Error(w, "The webmail is busy. Try again in a moment.", http.StatusServiceUnavailable)
+			return
+		}
 		if sess == nil {
 			if isHTMXRequest(r) {
 				w.Header().Set("HX-Redirect", "/login")
@@ -242,9 +218,52 @@ func (s *Server) requireAuth(next http.HandlerFunc) http.HandlerFunc {
 			http.Redirect(w, r, "/login", http.StatusSeeOther)
 			return
 		}
+		// Mail is private to the person signed in. Nothing behind the
+		// login is kept by the browser or anything between it and us, so
+		// signing out leaves nothing to find. A handler that wants caching
+		// (the image proxy) sets its own header.
+		w.Header().Set("Cache-Control", "no-store")
 		ctx := withSession(r.Context(), sess)
 		next(w, r.WithContext(ctx))
 	}
+}
+
+// sameOrigin refuses a request that another site's page made.
+func (s *Server) sameOrigin(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if !auth.SameOrigin(r) {
+			http.Error(w, "This request did not come from the webmail's own pages.", http.StatusForbidden)
+			return
+		}
+		next(w, r)
+	}
+}
+
+// contentSecurityPolicy is what a page of the webmail may load and run.
+// Inline script and eval are there for Alpine and the small inline scripts
+// in the layout. A message's HTML is shown in a sandboxed frame that
+// inherits this policy and adds a stricter one of its own (see
+// handlers.messageFrame).
+const contentSecurityPolicy = "default-src 'self'; " +
+	"script-src 'self' 'unsafe-inline' 'unsafe-eval'; " +
+	"style-src 'self' 'unsafe-inline'; " +
+	"font-src 'self' data:; " +
+	"img-src 'self' data: blob:; " +
+	"frame-src 'self'; connect-src 'self'; object-src 'none'; " +
+	"base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
+
+// securityHeaders sets the browser-side protections on every response, so
+// they hold whatever is, or is not, in front of the application. A handler
+// may replace them; the image proxy does.
+func (s *Server) securityHeaders(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h := w.Header()
+		h.Set("Content-Security-Policy", contentSecurityPolicy)
+		h.Set("X-Content-Type-Options", "nosniff")
+		h.Set("X-Frame-Options", "DENY")
+		h.Set("Referrer-Policy", "strict-origin-when-cross-origin")
+		next.ServeHTTP(w, r)
+	})
 }
 
 func (s *Server) requireCSRF(next http.HandlerFunc) http.HandlerFunc {

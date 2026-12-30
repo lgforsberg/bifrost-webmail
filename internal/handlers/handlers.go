@@ -9,42 +9,37 @@ import (
 
 	"github.com/lgforsberg/bifrost-webmail/internal/auth"
 	"github.com/lgforsberg/bifrost-webmail/internal/config"
-	"github.com/lgforsberg/bifrost-webmail/internal/module"
 	"github.com/lgforsberg/bifrost-webmail/internal/session"
 	maillib "github.com/lgforsberg/bifrost/mail"
 )
 
 type Handlers struct {
-	cfg     *config.Config
-	store   *session.Store
-	auth    *auth.Auth
-	pages   map[string]*template.Template
-	modules *module.Registry
-	logger  *slog.Logger
+	cfg    *config.Config
+	store  *session.Store
+	auth   *auth.Auth
+	pages  map[string]*template.Template
+	logger *slog.Logger
 }
 
-func New(cfg *config.Config, store *session.Store, a *auth.Auth, pages map[string]*template.Template, mods *module.Registry, logger *slog.Logger) *Handlers {
+func New(cfg *config.Config, store *session.Store, a *auth.Auth, pages map[string]*template.Template, logger *slog.Logger) *Handlers {
 	return &Handlers{
-		cfg:     cfg,
-		store:   store,
-		auth:    a,
-		pages:   pages,
-		modules: mods,
-		logger:  logger,
+		cfg:    cfg,
+		store:  store,
+		auth:   a,
+		pages:  pages,
+		logger: logger,
 	}
 }
 
 // pageData is the common data passed to all page templates.
 type pageData struct {
-	Session      *session.Session
-	Account      *session.AccountSession
-	Title        string
-	ActiveNav    string
-	CSRFToken    string
-	ProviderName string
-	ModuleNavs   []module.NavItem
-	Content      any
-	IsHTMX       bool
+	Session   *session.Session
+	Account   *session.AccountSession
+	Title     string
+	ActiveNav string
+	CSRFToken string
+	Content   any
+	IsHTMX    bool
 }
 
 func (h *Handlers) page(r *http.Request, title, activeNav string, content any) pageData {
@@ -64,15 +59,13 @@ func (h *Handlers) page(r *http.Request, title, activeNav string, content any) p
 	}
 
 	return pageData{
-		Session:      sess,
-		Account:      acct,
-		Title:        title,
-		ActiveNav:    activeNav,
-		CSRFToken:    csrf,
-		ProviderName: h.cfg.MailHost.ProviderName,
-		ModuleNavs:   h.modules.NavItems(),
-		Content:      content,
-		IsHTMX:       r.Header.Get("HX-Request") == "true",
+		Session:   sess,
+		Account:   acct,
+		Title:     title,
+		ActiveNav: activeNav,
+		CSRFToken: csrf,
+		Content:   content,
+		IsHTMX:    r.Header.Get("HX-Request") == "true",
 	}
 }
 

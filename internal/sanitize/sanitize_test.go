@@ -1,6 +1,11 @@
 package sanitize
 
-import "testing"
+import (
+	"net/url"
+	"strings"
+	"testing"
+	"time"
+)
 
 func TestLinkifyText(t *testing.T) {
 	for _, tc := range []struct{ in, want string }{
@@ -23,6 +28,7 @@ func TestLinkifyText(t *testing.T) {
 
 func TestRemoteImages(t *testing.T) {
 	const p = "/proxy/image?url="
+	proxy := func(address string) string { return p + url.QueryEscape(address) }
 	for _, tc := range []struct {
 		in, hidden, shown string
 		n                 int
@@ -52,13 +58,44 @@ func TestRemoteImages(t *testing.T) {
 			`<img src="cid:logo@x" data-src="https://a.example/lazy.png">`,
 			`<img src="cid:logo@x" data-src="https://a.example/lazy.png">`, 0},
 	} {
-		got, n := RemoteImages(tc.in, "/proxy/image", false)
+		got, n := RemoteImages(tc.in, false, proxy)
 		if got != tc.hidden || n != tc.n {
 			t.Errorf("hidden %q\n got %s (%d)\nwant %s (%d)", tc.in, got, n, tc.hidden, tc.n)
 		}
-		got, n = RemoteImages(tc.in, "/proxy/image", true)
+		got, n = RemoteImages(tc.in, true, proxy)
 		if got != tc.shown || n != tc.n {
 			t.Errorf("shown %q\n got %s (%d)\nwant %s (%d)", tc.in, got, n, tc.shown, tc.n)
+		}
+	}
+}
+
+// A message that is one long run of closing brackets after an address must
+// not take time that grows with the square of its length.
+func TestLinkifyTextLongBracketRun(t *testing.T) {
+	for _, tail := range []string{")", "]", ").", "]!)"} {
+		text := "https://example.com/a" + strings.Repeat(tail, 400_000/len(tail))
+		start := time.Now()
+		out := LinkifyText(text)
+		if d := time.Since(start); d > 2*time.Second {
+			t.Errorf("%q run: took %v", tail, d)
+		}
+		if !strings.HasPrefix(out, `<a href="https://example.com/a" `) {
+			t.Errorf("%q run: link is %.60q", tail, out)
+		}
+	}
+
+	// Brackets that belong to the address stay in it.
+	for in, want := range map[string]int{
+		"https://example.com/a_(b)":   len("https://example.com/a_(b)"),
+		"https://example.com/a_(b))":  len("https://example.com/a_(b)"),
+		"https://example.com/a_(b)).": len("https://example.com/a_(b)"),
+		"https://example.com/[x]]":    len("https://example.com/[x]"),
+		"https://example.com/(a[b)]":  len("https://example.com/(a[b)]"),
+		"https://example.com/a.,;:!?": len("https://example.com/a"),
+		"https://example.com/a)":      len("https://example.com/a"),
+	} {
+		if got := trimURL(in); got != want {
+			t.Errorf("trimURL(%q) = %d, want %d", in, got, want)
 		}
 	}
 }

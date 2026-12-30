@@ -35,33 +35,57 @@ type Config struct {
 	SessionIdleTimeout     int `toml:"session_idle_timeout_days"`
 	SessionAbsoluteTimeout int `toml:"session_absolute_timeout_days"`
 
-	// Mail Host integration (optional)
-	MailHost MailHostConfig `toml:"mailhost"`
+	// The mail server people sign in to.
+	Mail MailConfig `toml:"mail"`
+
+	// Legacy holds the [mailhost] keys of earlier versions that are still
+	// honoured (see applyLegacy), so an existing config keeps working.
+	Legacy legacyMailHost `toml:"mailhost"`
 
 	// Rate limiting
 	LoginRateLimit int `toml:"login_rate_limit_per_min"`
+
+	// TrustedProxies are the networks (CIDR or single address) whose
+	// X-Real-IP, X-Forwarded-For and X-Forwarded-Proto headers are
+	// believed. This machine is always trusted.
+	TrustedProxies []string `toml:"trusted_proxies"`
 }
 
-type MailHostConfig struct {
-	Enabled      bool   `toml:"enabled"`
-	APIAddr      string `toml:"api_addr"`
-	AdminKey     string `toml:"admin_key"`
-	WebmailURL   string `toml:"webmail_url"`
-	ProviderName string `toml:"provider_name"`
+// MailConfig names the one mail server this installation serves. By default
+// it is the only server anyone can sign in to: the login form asks for an
+// address and a password and nothing else. AllowOtherServers brings back
+// provider detection and the "Server settings" fields, for a personal
+// installation that reads mail from several providers.
+type MailConfig struct {
+	IMAPHost string `toml:"imap_host"`
+	IMAPPort int    `toml:"imap_port"`
+	// "tls" (default), "starttls", or "none" for a server on the same machine.
+	IMAPEncryption string `toml:"imap_encryption"`
+	SMTPHost       string `toml:"smtp_host"`
+	SMTPPort       int    `toml:"smtp_port"`
+	SMTPEncryption string `toml:"smtp_encryption"`
 
-	// Admin console (optional). Mailboxes listed here get the in-webmail admin
-	// console. Empty (default) means no admin console anywhere.
-	AdminEmails []string `toml:"admin_emails"`
+	AllowOtherServers bool `toml:"allow_other_servers"`
+	// Domains whose addresses always use the server above, whatever is
+	// typed into the form. Only consulted when AllowOtherServers is set.
+	Domains []string `toml:"domains"`
+}
 
-	// ShowSecurity controls whether the per-account Security panel (Heimdal +
-	// whitelists) is shown. Defaults to false on standalone installs.
-	ShowSecurity bool `toml:"show_security"`
-
-	// Mail Host domain discovery (optional, standalone). Domains served by this
-	// host and the IMAP/SMTP host clients should use for login auto-discovery.
+// legacyMailHost is what remains of the [mailhost] section. The Mail Host
+// management module is gone; its server and domain settings live on as
+// defaults for [mail].
+type legacyMailHost struct {
+	Enabled  bool     `toml:"enabled"`
+	AdminKey string   `toml:"admin_key"`
 	Domains  []string `toml:"domains"`
 	IMAPHost string   `toml:"imap_host"`
 	SMTPHost string   `toml:"smtp_host"`
+}
+
+// ModuleConfigured reports whether the config still asks for the removed
+// Mail Host module, so startup can say that it no longer exists.
+func (c *Config) ModuleConfigured() bool {
+	return c.Legacy.Enabled || c.Legacy.AdminKey != ""
 }
 
 func Load(path string) (*Config, error) {
@@ -72,9 +96,6 @@ func Load(path string) (*Config, error) {
 		SessionAbsoluteTimeout: 30,
 		LoginRateLimit:         10,
 	}
-	cfg.MailHost.APIAddr = "http://127.0.0.1:8091"
-	cfg.MailHost.ShowSecurity = false
-
 	if _, err := os.Stat(path); err == nil {
 		if _, err := toml.DecodeFile(path, cfg); err != nil {
 			return nil, fmt.Errorf("parsing %s: %w", path, err)
@@ -92,27 +113,27 @@ func Load(path string) (*Config, error) {
 		cfg.SessionKeyHex = v
 	}
 	if v := os.Getenv("MAILHOST_ADMIN_KEY"); v != "" {
-		cfg.MailHost.AdminKey = v
-		cfg.MailHost.Enabled = true
-	}
-	if v := os.Getenv("WEBMAIL_BASE_URL"); v != "" {
-		cfg.MailHost.WebmailURL = v
-	}
-	if v := os.Getenv("MAILHOST_PROVIDER_NAME"); v != "" {
-		cfg.MailHost.ProviderName = v
-	}
-	if v := os.Getenv("MAILHOST_ADMIN_EMAILS"); v != "" {
-		cfg.MailHost.AdminEmails = splitCSV(v)
+		cfg.Legacy.AdminKey = v
 	}
 	if v := os.Getenv("MAILHOST_DOMAINS"); v != "" {
-		cfg.MailHost.Domains = splitCSV(v)
+		cfg.Legacy.Domains = splitCSV(v)
 	}
 	if v := os.Getenv("MAILHOST_IMAP_HOST"); v != "" {
-		cfg.MailHost.IMAPHost = v
+		cfg.Legacy.IMAPHost = v
 	}
 	if v := os.Getenv("MAILHOST_SMTP_HOST"); v != "" {
-		cfg.MailHost.SMTPHost = v
+		cfg.Legacy.SMTPHost = v
 	}
+	if v := os.Getenv("MAIL_IMAP_HOST"); v != "" {
+		cfg.Mail.IMAPHost = v
+	}
+	if v := os.Getenv("MAIL_SMTP_HOST"); v != "" {
+		cfg.Mail.SMTPHost = v
+	}
+	if v := os.Getenv("MAIL_DOMAINS"); v != "" {
+		cfg.Mail.Domains = splitCSV(v)
+	}
+	cfg.applyLegacy()
 
 	if err := cfg.parseSessionKey(); err != nil {
 		return nil, err
@@ -123,6 +144,52 @@ func Load(path string) (*Config, error) {
 	}
 
 	return cfg, nil
+}
+
+// applyLegacy fills [mail] from the old [mailhost] keys where [mail] says
+// nothing, and settles the defaults.
+func (c *Config) applyLegacy() {
+	m := &c.Mail
+	if m.IMAPHost == "" {
+		m.IMAPHost = strings.TrimSpace(c.Legacy.IMAPHost)
+	}
+	if m.SMTPHost == "" {
+		m.SMTPHost = strings.TrimSpace(c.Legacy.SMTPHost)
+	}
+	if len(m.Domains) == 0 {
+		m.Domains = c.Legacy.Domains
+	}
+	m.IMAPHost, m.SMTPHost = strings.TrimSpace(m.IMAPHost), strings.TrimSpace(m.SMTPHost)
+	if m.IMAPHost == "" {
+		m.IMAPHost = m.SMTPHost
+	}
+	if m.SMTPHost == "" {
+		m.SMTPHost = m.IMAPHost
+	}
+	if m.IMAPEncryption == "" {
+		m.IMAPEncryption = "tls"
+		if m.IMAPPort == 143 {
+			m.IMAPEncryption = "starttls"
+		}
+	}
+	if m.IMAPPort == 0 {
+		m.IMAPPort = 993
+		if m.IMAPEncryption == "starttls" {
+			m.IMAPPort = 143
+		}
+	}
+	if m.SMTPEncryption == "" {
+		m.SMTPEncryption = "starttls"
+		if m.SMTPPort == 465 {
+			m.SMTPEncryption = "tls"
+		}
+	}
+	if m.SMTPPort == 0 {
+		m.SMTPPort = 587
+		if m.SMTPEncryption == "tls" {
+			m.SMTPPort = 465
+		}
+	}
 }
 
 func (c *Config) parseSessionKey() error {

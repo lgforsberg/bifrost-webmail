@@ -9,20 +9,24 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+
+	"github.com/lgforsberg/bifrost-webmail/internal/config"
+	"github.com/lgforsberg/bifrost-webmail/internal/netguard"
+	"github.com/lgforsberg/bifrost-webmail/internal/session"
 )
 
-func TestRefuseInternalAddress(t *testing.T) {
+func TestProxyDialRefusesInternalAddresses(t *testing.T) {
 	for _, addr := range []string{
 		"127.0.0.1:80", "10.0.0.5:443", "172.16.1.1:80", "192.168.1.1:80", "169.254.169.254:80",
 		"0.0.0.0:80", "100.64.0.1:80", "[::1]:80", "[fd00::1]:80", "[fe80::1]:80", "[::ffff:127.0.0.1]:80",
 		"[64:ff9b::7f00:1]:80", "224.0.0.1:80",
 	} {
-		if refuseInternalAddress("tcp", addr, nil) == nil {
+		if netguard.DialControl("tcp", addr, nil) == nil {
 			t.Errorf("%s: allowed, want refused", addr)
 		}
 	}
 	for _, addr := range []string{"93.184.216.34:443", "[2606:2800:220:1:248:1893:25c8:1946]:443"} {
-		if err := refuseInternalAddress("tcp", addr, nil); err != nil {
+		if err := netguard.DialControl("tcp", addr, nil); err != nil {
 			t.Errorf("%s: %v, want allowed", addr, err)
 		}
 	}
@@ -52,11 +56,18 @@ func TestImageProxy(t *testing.T) {
 	}))
 	defer upstream.Close()
 
-	h := &Handlers{logger: slog.New(slog.NewTextHandler(io.Discard, nil))}
-	fetch := func(target string) *httptest.ResponseRecorder {
+	h := &Handlers{logger: slog.New(slog.NewTextHandler(io.Discard, nil)), cfg: &config.Config{SessionKey: [32]byte{9}}}
+	sess := &session.Session{ID: "session-one"}
+	// request asks the proxy for target as sess, with the signature sig.
+	request := func(sess *session.Session, sig, target string) *httptest.ResponseRecorder {
 		rec := httptest.NewRecorder()
-		h.ImageProxy(rec, httptest.NewRequest("GET", "/proxy/image?url="+url.QueryEscape(target), nil))
+		r := httptest.NewRequest("GET", imageProxyPath+sig+"?url="+url.QueryEscape(target), nil)
+		r.SetPathValue("sig", sig)
+		h.ImageProxy(rec, r.WithContext(session.WithSession(r.Context(), sess)))
 		return rec
+	}
+	fetch := func(target string) *httptest.ResponseRecorder {
+		return request(sess, h.imageSignature(sess, target), target)
 	}
 
 	t.Run("an internal address is refused", func(t *testing.T) {
@@ -73,7 +84,7 @@ func TestImageProxy(t *testing.T) {
 		if address == allowed {
 			return nil
 		}
-		return refuseInternalAddress(network, address, c)
+		return netguard.DialControl(network, address, c)
 	}
 	defer func() { proxyDialControl = saved }()
 
@@ -109,6 +120,24 @@ func TestImageProxy(t *testing.T) {
 		if rec.Header().Get("X-Content-Type-Options") != "nosniff" {
 			t.Errorf("%s: no nosniff", tc.path)
 		}
+	}
+
+	// Only an address the webmail signed for this session is fetched.
+	pic := upstream.URL + "/pic.png"
+	good := h.imageSignature(sess, pic)
+	for name, rec := range map[string]*httptest.ResponseRecorder{
+		"no signature":             request(sess, "", pic),
+		"a made-up signature":      request(sess, "AAAAAAAAAAAAAAAAAAAAAA", pic),
+		"another address's":        request(sess, h.imageSignature(sess, upstream.URL+"/unlabelled"), pic),
+		"another session's":        request(&session.Session{ID: "session-two"}, good, pic),
+		"the address then changed": request(sess, good, pic+"?track=1"),
+	} {
+		if rec.Code != http.StatusForbidden {
+			t.Errorf("%s: status %d, want 403", name, rec.Code)
+		}
+	}
+	if u := h.imageProxyURL(sess, "https://a.example/x.png?a=1&b=2"); strings.ContainsAny(u, "&\"'<> ") {
+		t.Errorf("proxy address %q needs escaping where it is written", u)
 	}
 
 	for _, bad := range []string{"javascript:alert(1)", "file:///etc/passwd", "ftp://example.com/x.png", "/relative.png"} {

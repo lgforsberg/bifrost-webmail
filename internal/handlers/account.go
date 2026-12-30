@@ -3,13 +3,13 @@ package handlers
 import (
 	"net/http"
 	"strconv"
+	"strings"
 
-	"github.com/lgforsberg/bifrost-webmail/internal/discover"
-	"github.com/lgforsberg/bifrost-webmail/internal/session"
+	"github.com/lgforsberg/bifrost-webmail/internal/auth"
 )
 
 func (h *Handlers) AddAccountPage(w http.ResponseWriter, r *http.Request) {
-	data := h.page(r, "Add Account", "", nil)
+	data := h.page(r, "Add Account", "", h.loginData("", ""))
 	h.render(w, r, "add_account.html", data)
 }
 
@@ -18,81 +18,24 @@ func (h *Handlers) AddAccountSubmit(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "bad request", http.StatusBadRequest)
 		return
 	}
+	email := strings.TrimSpace(r.FormValue("email"))
 
-	email := r.FormValue("email")
-	password := r.FormValue("password")
-	imapHost := r.FormValue("imap_host")
-	smtpHost := r.FormValue("smtp_host")
+	fail := func(err error) {
+		data := h.page(r, "Add Account", "", h.loginData(signInError(err), email))
+		w.WriteHeader(http.StatusUnauthorized)
+		h.render(w, r, "add_account.html", data)
+	}
 
-	if email == "" || password == "" {
-		http.Error(w, "email and password required", http.StatusBadRequest)
+	acct, err := h.accountFromForm(r)
+	if err != nil {
+		fail(err)
 		return
-	}
-
-	imapPort := 0
-	if p := r.FormValue("imap_port"); p != "" {
-		if parsed, err := strconv.Atoi(p); err == nil {
-			imapPort = parsed
-		}
-	}
-
-	smtpPort := 0
-	if p := r.FormValue("smtp_port"); p != "" {
-		if parsed, err := strconv.Atoi(p); err == nil {
-			smtpPort = parsed
-		}
-	}
-
-	imapEncrypt := ""
-	smtpEncrypt := ""
-
-	if imapHost == "" {
-		if disc, err := discover.Discover(email); err == nil {
-			imapHost = disc.IMAPHost
-			imapPort = disc.IMAPPort
-			imapEncrypt = disc.IMAPEncrypt
-			smtpHost = disc.SMTPHost
-			smtpPort = disc.SMTPPort
-			smtpEncrypt = disc.SMTPEncrypt
-		}
-	}
-
-	if imapHost == "" {
-		imapHost = discover.DefaultIMAPHost()
-	}
-	if imapPort == 0 {
-		imapPort = 993
-	}
-	if smtpHost == "" {
-		smtpHost = imapHost
-	}
-	if smtpPort == 0 {
-		smtpPort = 587
-	}
-	if imapEncrypt == "" {
-		imapEncrypt = "tls"
-	}
-	if smtpEncrypt == "" {
-		smtpEncrypt = "starttls"
-	}
-
-	acct := session.AccountSession{
-		Email:       email,
-		IMAPHost:    imapHost,
-		IMAPPort:    imapPort,
-		IMAPEncrypt: imapEncrypt,
-		SMTPHost:    smtpHost,
-		SMTPPort:    smtpPort,
-		SMTPEncrypt: smtpEncrypt,
-		Username:    email,
-		Password:    password,
-		IsMailHost:  discover.IsMailHostDomain(email),
 	}
 
 	sess, err := h.auth.Login(r.Context(), r, acct)
 	if err != nil {
-		h.logger.Debug("add account failed", "email", email, "err", err)
-		http.Error(w, "invalid credentials", http.StatusUnauthorized)
+		h.logger.Info("add account failed", "ip", auth.ClientIP(r), "err", err)
+		fail(err)
 		return
 	}
 
@@ -139,7 +82,11 @@ func (h *Handlers) RemoveAccount(w http.ResponseWriter, r *http.Request) {
 	}
 
 	targetID := sess.SessionIDs[idx]
-	h.store.Delete(targetID)
+	if err := h.store.Delete(targetID); err != nil {
+		h.logger.Error("removing an account could not delete its session", "err", err)
+		http.Error(w, "could not remove the account, try again", http.StatusServiceUnavailable)
+		return
+	}
 
 	if len(sess.SessionIDs) == 1 {
 		clearSessionsCookie(w, r)

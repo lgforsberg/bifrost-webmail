@@ -2,6 +2,7 @@ package server
 
 import (
 	"encoding/json"
+	stdhtml "html"
 	"io"
 	"net/http"
 	"net/url"
@@ -55,21 +56,88 @@ func TestSidebarFolders(t *testing.T) {
 	mustNotContain(t, body, "Sent Items", "Deleted Items", "Junk Mail", `"Drafts"`, `<b>`)
 }
 
-// TestDeleteMovesToTrash: Delete is recoverable everywhere but in Trash.
+// TestDeleteMovesToTrash: Delete is recoverable everywhere but in Trash, and
+// in Trash nothing is erased unless the request says so.
 func TestDeleteMovesToTrash(t *testing.T) {
 	c := newTestWebmail(t)
 
-	c.post(t, "/message/INBOX/3/delete", nil, http.StatusOK)
-	mustNotContain(t, c.get(t, "/inbox", ""), `data-uid="3"`)
-	trash := c.get(t, "/trash", "")
-	mustContain(t, trash, "Message 3")
-
-	// The copy in Deleted Items has a UID of its own there: 1.
-	res := c.move(t, url.Values{"folder": {"Deleted Items"}, "uids": {"1"}, "role": {"trash"}}, http.StatusOK)
-	if !res.Permanent || len(res.Moved) != 1 {
-		t.Errorf("delete from Trash: %+v, want permanent", res)
+	res := c.move(t, url.Values{"folder": {"INBOX"}, "uids": {"3"}, "role": {"trash"}}, http.StatusOK)
+	if res.Permanent || res.Folder != "Deleted Items" {
+		t.Errorf("delete from the inbox: %+v, want a move to Deleted Items", res)
 	}
-	mustNotContain(t, c.get(t, "/trash", ""), "Message 3")
+	mustNotContain(t, c.get(t, "/inbox", ""), `data-uid="3"`)
+	mustContain(t, c.get(t, "/trash", ""), "Message 3")
+
+	// "permanent" on a message that is not in Trash still only moves it.
+	res = c.move(t, url.Values{"folder": {"INBOX"}, "uids": {"4"}, "role": {"trash"}, "permanent": {"1"}}, http.StatusOK)
+	if res.Permanent || res.Folder != "Deleted Items" {
+		t.Errorf("permanent delete from the inbox: %+v, want a move to Deleted Items", res)
+	}
+	mustContain(t, c.get(t, "/trash", ""), "Message 4")
+
+	// The copies in Deleted Items have UIDs of their own there: 1 and 2.
+	// Deleting again without saying "for good" erases nothing.
+	c.move(t, url.Values{"folder": {"Deleted Items"}, "uids": {"1"}, "role": {"trash"}}, http.StatusConflict)
+	mustContain(t, c.get(t, "/trash", ""), "Message 3", "Message 4")
+
+	res = c.move(t, url.Values{"folder": {"Deleted Items"}, "uids": {"1"}, "role": {"trash"}, "permanent": {"1"}}, http.StatusOK)
+	if !res.Permanent || len(res.Moved) != 1 {
+		t.Errorf("permanent delete from Trash: %+v, want permanent", res)
+	}
+	trash := c.get(t, "/trash", "")
+	mustNotContain(t, trash, "Message 3")
+	mustContain(t, trash, "Message 4")
+}
+
+// A folder that merely looks like Trash is an ordinary folder: what is
+// deleted from it goes to Trash, whatever the request claims.
+func TestDeleteFromLookalikeFolder(t *testing.T) {
+	c := newTestWebmail(t)
+	c.post(t, "/folders/create", url.Values{"name": {"deleted items"}}, http.StatusOK)
+	c.move(t, url.Values{"folder": {"INBOX"}, "uids": {"9"}, "target": {"deleted items"}}, http.StatusOK)
+
+	res := c.move(t, url.Values{"folder": {"deleted items"}, "uids": {"1"}, "role": {"trash"}, "permanent": {"1"}}, http.StatusOK)
+	if res.Permanent || res.Folder != "Deleted Items" {
+		t.Errorf("delete from a lookalike folder: %+v, want a move to Deleted Items", res)
+	}
+	mustContain(t, c.get(t, "/trash", ""), "Message 9")
+}
+
+// There is no message 0. Asked for by number it must be refused, not passed
+// on to the server, where it can mean "the last message".
+func TestMessageZeroIsRefused(t *testing.T) {
+	c := newTestWebmail(t)
+	for _, path := range []string{"/message/INBOX/0", "/attachment/INBOX/0/x.pdf"} {
+		resp, err := c.client.Get(c.base + path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusBadRequest {
+			t.Errorf("GET %s: %d, want 400", path, resp.StatusCode)
+		}
+	}
+	c.post(t, "/message/INBOX/0/read", nil, http.StatusBadRequest)
+	c.post(t, "/message/INBOX/0/unread", nil, http.StatusBadRequest)
+	c.post(t, "/approvals/approve", url.Values{"uid": {"0"}}, http.StatusBadRequest)
+	c.post(t, "/approvals/reject", url.Values{"uid": {"0"}, "folder": {"Drafts"}}, http.StatusBadRequest)
+	c.move(t, url.Values{"folder": {"INBOX"}, "uids": {"0"}, "role": {"trash"}}, http.StatusBadRequest)
+
+	// The single-message routes that Move to… replaced are gone.
+	for _, path := range []string{"/message/INBOX/5/delete", "/message/INBOX/5/archive", "/message/INBOX/5/move"} {
+		c.post(t, path, url.Values{"target": {"Family"}}, http.StatusNotFound)
+	}
+	mustContain(t, c.get(t, "/inbox", ""), `data-uid="5"`)
+}
+
+// Rejecting a draft that waits for approval moves it to Trash.
+func TestRejectMovesDraftToTrash(t *testing.T) {
+	c := newTestWebmail(t)
+	c.move(t, url.Values{"folder": {"INBOX"}, "uids": {"11"}, "target": {"Drafts"}}, http.StatusOK)
+
+	c.post(t, "/approvals/reject", url.Values{"uid": {"1"}, "folder": {"Drafts"}}, http.StatusOK)
+	mustNotContain(t, c.get(t, "/drafts", ""), "Message 11")
+	mustContain(t, c.get(t, "/trash", ""), "Message 11")
 }
 
 func TestMoveMessages(t *testing.T) {
@@ -148,9 +216,38 @@ func TestReaderBody(t *testing.T) {
 		`class="images-hidden"`, `hx-get="/message/Family/2?images=1"`)
 	mustNotContain(t, html, "allow-popups", "allow-scripts", "javascript:", "example.com/p.png", "p.png")
 
+	// The frame itself may load nothing from the network.
+	mustContain(t, stdhtml.UnescapeString(html),
+		`<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; form-action 'none'; base-uri 'none'">`)
+
 	shown := c.get(t, "/message/Family/2?images=1", "reader-pane")
-	mustContain(t, shown, "/proxy/image?url=https%3A%2F%2Fexample.com%2Fp.png")
 	mustNotContain(t, shown, `class="images-hidden"`)
+	// Shown images come through the proxy, under an address signed for
+	// this session, and the frame may load from the proxy and nowhere else.
+	m := regexp.MustCompile(`/proxy/image/[\w-]{22}\?url=https%3A%2F%2Fexample.com%2Fp.png`).FindString(shown)
+	if m == "" {
+		t.Fatalf("no signed proxy address in %s", shown)
+	}
+	host := strings.TrimPrefix(c.base, "http://")
+	mustContain(t, stdhtml.UnescapeString(shown),
+		"img-src data: http://"+host+"/proxy/image/ https://"+host+"/proxy/image/;")
+
+	// An address nobody signed is not fetched: not the old unsigned form,
+	// and not a signature made up or altered.
+	for path, want := range map[string]int{
+		"/proxy/image?url=https%3A%2F%2Fexample.com%2Fp.png":                        http.StatusNotFound,
+		"/proxy/image/AAAAAAAAAAAAAAAAAAAAAA?url=https%3A%2F%2Fexample.com%2Fp.png": http.StatusForbidden,
+		m + "%3Ftrack%3D1": http.StatusForbidden,
+	} {
+		resp, err := c.client.Get(c.base + path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != want {
+			t.Errorf("GET %s: %d, want %d", path, resp.StatusCode, want)
+		}
+	}
 
 	// No note when there is nothing to hide.
 	mustNotContain(t, plain, `class="images-hidden"`)

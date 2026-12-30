@@ -2,7 +2,6 @@ package sanitize
 
 import (
 	"html"
-	"net/url"
 	"regexp"
 	"strings"
 )
@@ -52,22 +51,27 @@ var (
 	srcsetRe    = regexp.MustCompile(`(?i)\s(?:srcset|imagesrcset)\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)`)
 )
 
-// RemoteImages handles everything in a message that the browser would fetch
-// from the web on opening it: src, background and poster attributes and CSS
-// url()s. Fetching them tells the sender that, when and roughly where the
-// message was read, so by default they are removed. With show set they go
-// through the image proxy at proxyBase instead. srcset is always dropped
-// (the proxy takes one address per image, and src stays as the fallback).
-// It returns the HTML and how many remote references it found, so the
-// reader can offer to show them.
-func RemoteImages(s, proxyBase string, show bool) (string, int) {
+// RemoteImages handles what a message would have the browser fetch from the
+// web on opening it: src, background and poster attributes and CSS url()s.
+// Fetching them tells the sender that, when and roughly where the message
+// was read, so by default they are removed. With show set, each address is
+// replaced by what rewrite returns for it (the image proxy's address for
+// it). srcset is always dropped (the proxy takes one address per image, and
+// src stays as the fallback). It returns the HTML and how many remote
+// references it found, so the reader can offer to show them.
+//
+// This is the convenient half of hiding remote content: it finds the
+// ordinary cases so they can be counted and shown on request. The half that
+// holds is the content security policy on the message's frame (see
+// handlers.messageFrame), which stops whatever this misses.
+func RemoteImages(s string, show bool, rewrite func(address string) string) (string, int) {
 	found := 0
 	proxied := func(raw string) string {
 		u := strings.TrimSpace(html.UnescapeString(raw))
 		if strings.HasPrefix(u, "//") {
 			u = "https:" + u
 		}
-		return proxyBase + "?url=" + url.QueryEscape(u)
+		return rewrite(u)
 	}
 	first := func(groups []string) string {
 		for _, g := range groups {
@@ -140,20 +144,25 @@ func LinkifyText(text string) string {
 // trimURL returns how much of u is the address: trailing sentence
 // punctuation is dropped, and so is a closing bracket that has no opening
 // one inside the address, as in "(see https://example.com/a)".
+//
+// The brackets are counted once and the counts kept up to date while
+// trimming, so a long run of them costs its length and no more.
 func trimURL(u string) int {
+	round := strings.Count(u, "(") - strings.Count(u, ")")
+	square := strings.Count(u, "[") - strings.Count(u, "]")
 	end := len(u)
 	for end > 0 {
 		c := u[end-1]
 		switch {
 		case strings.IndexByte(".,;:!?*'\"", c) >= 0:
-			end--
-		case c == ')' && strings.Count(u[:end], "(") < strings.Count(u[:end], ")"):
-			end--
-		case c == ']' && strings.Count(u[:end], "[") < strings.Count(u[:end], "]"):
-			end--
+		case c == ')' && round < 0:
+			round++
+		case c == ']' && square < 0:
+			square++
 		default:
 			return end
 		}
+		end--
 	}
 	return end
 }

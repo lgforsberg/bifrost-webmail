@@ -38,7 +38,7 @@
                   hx-post="/approvals/reject"
                   hx-vals='{"uid": "{{.UID}}", "folder": "{{$.Folder}}"}'
                   hx-headers='{"X-CSRF-Token": "{{$.CSRFToken}}"}'
-                  hx-confirm="Reject and delete this draft?">
+                  hx-confirm="Reject this draft? It is moved to Trash.">
             Reject
           </button>
         </div>

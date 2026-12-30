@@ -2,16 +2,21 @@ package handlers
 
 import (
 	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/base64"
 	"errors"
 	"io"
 	"mime"
 	"net"
 	"net/http"
-	"net/netip"
 	"net/url"
 	"strings"
 	"syscall"
 	"time"
+
+	"github.com/lgforsberg/bifrost-webmail/internal/netguard"
+	"github.com/lgforsberg/bifrost-webmail/internal/session"
 )
 
 // maxProxiedImage bounds what one image may cost to fetch and pass on.
@@ -21,7 +26,7 @@ const maxProxiedImage = 10 << 20
 // and on each redirect, so a name that resolves to an internal address is
 // refused as surely as the address itself. Tests replace it to reach a local
 // server.
-var proxyDialControl = refuseInternalAddress
+var proxyDialControl = netguard.DialControl
 
 var proxyClient = &http.Client{
 	Timeout: 10 * time.Second,
@@ -49,49 +54,23 @@ var proxyClient = &http.Client{
 	},
 }
 
-var errInternalAddress = errors.New("refusing to fetch from an internal address")
-
-// blockedPrefixes are ranges that net/netip's predicates leave out but that
-// no public image lives in.
-var blockedPrefixes = []netip.Prefix{
-	netip.MustParsePrefix("0.0.0.0/8"),      // "this network"
-	netip.MustParsePrefix("100.64.0.0/10"),  // carrier-grade NAT
-	netip.MustParsePrefix("192.0.0.0/24"),   // IETF protocol assignments
-	netip.MustParsePrefix("198.18.0.0/15"),  // benchmarking
-	netip.MustParsePrefix("240.0.0.0/4"),    // reserved
-	netip.MustParsePrefix("64:ff9b::/96"),   // NAT64, which can reach IPv4 internals
-	netip.MustParsePrefix("64:ff9b:1::/48"), // local-use NAT64
-	netip.MustParsePrefix("2001:db8::/32"),  // documentation
-}
-
-func refuseInternalAddress(network, address string, _ syscall.RawConn) error {
-	host, _, err := net.SplitHostPort(address)
-	if err != nil {
-		return err
-	}
-	ip, err := netip.ParseAddr(host)
-	if err != nil {
-		return err
-	}
-	ip = ip.Unmap()
-	if !ip.IsGlobalUnicast() || ip.IsPrivate() || ip.IsLoopback() || ip.IsLinkLocalUnicast() {
-		return errInternalAddress
-	}
-	for _, p := range blockedPrefixes {
-		if p.Contains(ip) {
-			return errInternalAddress
-		}
-	}
-	return nil
-}
-
 // ImageProxy fetches a remote image for an HTML message, so the sender sees
 // the server rather than the reader's address. It answers with images only:
 // anything else, SVG included because it can carry script, is refused, and
 // what is passed on is marked so a browser will not run it even when opened
 // directly.
+//
+// It fetches only addresses the webmail itself wrote into a message it
+// showed to this session: each carries a signature in its path. An address
+// that a message, or another site, wrote on its own has none and is
+// refused.
 func (h *Handlers) ImageProxy(w http.ResponseWriter, r *http.Request) {
 	raw := r.URL.Query().Get("url")
+	sess := sessionFromContext(r.Context())
+	if sess == nil || !hmac.Equal([]byte(r.PathValue("sig")), []byte(h.imageSignature(sess, raw))) {
+		http.Error(w, "not an image from a message you opened", http.StatusForbidden)
+		return
+	}
 	u, err := url.Parse(raw)
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
 		http.Error(w, "not a web address", http.StatusBadRequest)
@@ -138,6 +117,23 @@ func (h *Handlers) ImageProxy(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "private, max-age=3600")
 	w.Write(head)
 	io.Copy(w, io.LimitReader(resp.Body, maxProxiedImage-int64(len(head))))
+}
+
+// imageProxyPath is where the image proxy answers; a signature follows it.
+const imageProxyPath = "/proxy/image/"
+
+// imageProxyURL is the address under which sess may fetch a remote image
+// through the proxy. It has no "&" in it, so it can be written into an
+// attribute and a style block alike.
+func (h *Handlers) imageProxyURL(sess *session.Session, address string) string {
+	return imageProxyPath + h.imageSignature(sess, address) + "?url=" + url.QueryEscape(address)
+}
+
+// imageSignature ties an address to the session it was shown to.
+func (h *Handlers) imageSignature(sess *session.Session, address string) string {
+	mac := hmac.New(sha256.New, h.cfg.SessionKey[:])
+	mac.Write([]byte("image-proxy\n" + sess.ID + "\n" + address))
+	return base64.RawURLEncoding.EncodeToString(mac.Sum(nil)[:16])
 }
 
 // imageContentType decides what an upstream response is. A declared image

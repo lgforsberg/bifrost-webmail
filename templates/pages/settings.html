@@ -19,12 +19,6 @@
       <span class="settings-label">SMTP</span>
       <span class="settings-value">{{$.Account.SMTPHost}}:{{$.Account.SMTPPort}}</span>
     </div>
-    {{if and $.Account.IsMailHost $.ProviderName}}
-    <div class="settings-row">
-      <span class="settings-label">Provider</span>
-      <span class="settings-value">{{$.ProviderName}}</span>
-    </div>
-    {{end}}
     {{end}}
   </div>
 
@@ -49,11 +43,5 @@
     <p class="settings-description">Press <kbd>?</kbd> anywhere to see all available keyboard shortcuts.</p>
   </div>
 
-  {{range .ModuleNavs}}
-  <div class="settings-section">
-    <h3>{{.Label}}</h3>
-    <p class="settings-description">Configure via the <a href="{{.Path}}">{{.Label}}</a> panel.</p>
-  </div>
-  {{end}}
 </div>
 {{end}}

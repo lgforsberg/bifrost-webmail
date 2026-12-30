@@ -9,7 +9,6 @@ import (
 	"net/http/cookiejar"
 	"net/http/httptest"
 	"net/url"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -71,9 +70,19 @@ func TestMailView(t *testing.T) {
 type testWebmail struct {
 	base   string
 	client *http.Client
+	store  *session.Store
+	cfg    *config.Config
 }
 
 func newTestWebmail(t *testing.T) *testWebmail {
+	t.Helper()
+	return newTestWebmailWith(t, nil)
+}
+
+// newTestWebmailWith starts a webmail whose configured mail server is an
+// in-memory IMAP server, and signs in to it. configure may change the
+// config before the server is built.
+func newTestWebmailWith(t *testing.T, configure func(*config.Config)) *testWebmail {
 	t.Helper()
 	host, port := startIMAP(t, "lg@example.com", "secret")
 
@@ -83,27 +92,39 @@ func newTestWebmail(t *testing.T) *testWebmail {
 	}
 	t.Cleanup(func() { store.Close() })
 
+	cfg := &config.Config{LoginRateLimit: 100}
+	cfg.Mail = config.MailConfig{
+		IMAPHost: host, IMAPPort: port, IMAPEncryption: "none",
+		SMTPHost: host, SMTPPort: 2525, SMTPEncryption: "none",
+	}
+	if configure != nil {
+		configure(cfg)
+	}
+
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
-	srv := New(&config.Config{LoginRateLimit: 100}, store, logger, webmail.TemplateFS, webmail.StaticFS)
+	srv := New(cfg, store, logger, webmail.TemplateFS, webmail.StaticFS)
 	ts := httptest.NewServer(srv.Handler())
 	t.Cleanup(ts.Close)
 
 	jar, _ := cookiejar.New(nil)
-	c := &testWebmail{base: ts.URL, client: &http.Client{Jar: jar}}
+	c := &testWebmail{base: ts.URL, client: &http.Client{Jar: jar}, store: store, cfg: cfg}
 
-	resp, err := c.client.PostForm(ts.URL+"/login", url.Values{
-		"email": {"lg@example.com"}, "password": {"secret"},
-		"imap_host": {host}, "imap_port": {strconv.Itoa(port)}, "imap_encrypt": {"none"},
-		"smtp_host": {host}, "smtp_port": {"2525"}, "smtp_encrypt": {"none"},
-	})
+	if !c.signIn(t, url.Values{"email": {"lg@example.com"}, "password": {"secret"}}) {
+		t.Fatal("login against the test IMAP server failed")
+	}
+	return c
+}
+
+// signIn posts the login form and reports whether it got past the login
+// page.
+func (c *testWebmail) signIn(t *testing.T, form url.Values) bool {
+	t.Helper()
+	resp, err := c.client.PostForm(c.base+"/login", form)
 	if err != nil {
 		t.Fatal(err)
 	}
 	resp.Body.Close()
-	if resp.Request.URL.Path == "/login" {
-		t.Fatal("login against the test IMAP server failed")
-	}
-	return c
+	return resp.Request.URL.Path != "/login"
 }
 
 // get fetches path. A non-empty target makes it an htmx request aimed at

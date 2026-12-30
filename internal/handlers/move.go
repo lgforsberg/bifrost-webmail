@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -29,8 +30,8 @@ type moveResult struct {
 // Form fields: folder (where the messages are), uids (comma-separated), and
 // either role (inbox, sent, archive, trash, junk) or target (a folder name).
 // A role finds its folder the way the sidebar does. Archive and Trash are
-// created if the account has neither, and moving to Trash from Trash erases
-// the messages, as Delete does everywhere.
+// created if the account has neither. Moving to Trash from Trash erases the
+// messages, but only with permanent=1; without it the answer is 409.
 func (h *Handlers) MoveMessages(w http.ResponseWriter, r *http.Request) {
 	if err := r.ParseForm(); err != nil {
 		moveError(w, http.StatusBadRequest, "Bad request")
@@ -68,7 +69,11 @@ func (h *Handlers) MoveMessages(w http.ResponseWriter, r *http.Request) {
 	result := moveResult{Moved: uids}
 	switch role {
 	case roleTrash:
-		movedTo, err := maillib.TrashMessages(ctx, client, folder, uids)
+		movedTo, err := h.trashMessages(ctx, client, folder, uids, r.FormValue("permanent") == "1")
+		if errors.Is(err, errAlreadyInTrash) {
+			moveError(w, http.StatusConflict, "These messages are already in Trash. Deleting them there erases them for good.")
+			return
+		}
 		if err != nil {
 			h.moveFailed(w, folder, "Trash", uids, err)
 			return
@@ -129,6 +134,34 @@ func (h *Handlers) MoveMessages(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, result)
 }
 
+// errAlreadyInTrash means messages in Trash were deleted without saying
+// that they should be erased.
+var errAlreadyInTrash = errors.New("already in Trash")
+
+// trashMessages moves messages to Trash and returns its name. Messages that
+// are in Trash already have nowhere further to go: they are erased, movedTo
+// is empty, and that happens only when the request says permanent, which
+// the page does after asking. A request that merely repeats "delete", a
+// double click or a stale page, never erases anything.
+//
+// Whether a folder is Trash is settled here, by its exact name, not left to
+// the page or to the library.
+func (h *Handlers) trashMessages(ctx context.Context, client *maillib.IMAPClient, folder string, uids []uint32, permanent bool) (movedTo string, err error) {
+	trash := h.listFolders(ctx, client).byRole[roleTrash]
+	if trash == "" {
+		// No Trash yet: the library creates one and moves the messages.
+		// The folder they are in cannot be it.
+		return maillib.TrashMessages(ctx, client, folder, uids)
+	}
+	if sameFolder(folder, trash) {
+		if !permanent {
+			return "", errAlreadyInTrash
+		}
+		return "", client.DeleteMessages(ctx, folder, uids)
+	}
+	return trash, client.MoveMessages(ctx, uids, folder, trash)
+}
+
 func (h *Handlers) moveFailed(w http.ResponseWriter, from, to string, uids []uint32, err error) {
 	h.logger.Error("move messages", "from", from, "to", to, "count", len(uids), "err", err)
 	status := http.StatusInternalServerError
@@ -143,6 +176,17 @@ func sameFolder(a, b string) bool {
 		return true
 	}
 	return a == b
+}
+
+// parseUID reads one message UID. Zero is not one: IMAP has no message 0,
+// and in a UID set the library's encoder would write it as "*", the last
+// message in the folder.
+func parseUID(s string) (uint32, bool) {
+	n, err := strconv.ParseUint(s, 10, 32)
+	if err != nil || n == 0 {
+		return 0, false
+	}
+	return uint32(n), true
 }
 
 // parseUIDs reads a comma-separated list of message UIDs, dropping repeats.

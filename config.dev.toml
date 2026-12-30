@@ -9,8 +9,15 @@ debug = true
 
 login_rate_limit_per_min = 30
 
-[mailhost]
-enabled = false
-api_addr = "http://127.0.0.1:8091"
-# admin_key = ""
-webmail_url = "http://localhost:8092"
+# The mail server to sign in to. A local test server can go without
+# encryption; anything else should not.
+[mail]
+imap_host = "127.0.0.1"
+imap_port = 1143
+imap_encryption = "none"
+smtp_host = "127.0.0.1"
+smtp_port = 1025
+smtp_encryption = "none"
+
+# Or use the webmail as a client for your own accounts elsewhere:
+# allow_other_servers = true

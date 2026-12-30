@@ -11,13 +11,21 @@ session_idle_timeout_days = 7
 session_absolute_timeout_days = 30
 login_rate_limit_per_min = 10
 
-[mailhost]
-enabled = false
-api_addr = "http://127.0.0.1:8091"
-# admin_key = "..."
-# webmail_url = "https://webmail.example.com"
-# provider_name = "Bifrost Mail"
-show_security = false
-# domains = ["example.com"]
-# imap_host = "mail.example.com"
-# smtp_host = "mail.example.com"
+# Reverse proxies on other machines whose X-Real-IP / X-Forwarded-* headers
+# to believe. This machine always is.
+# trusted_proxies = ["10.0.0.0/8"]
+
+# The mail server people sign in to. It is the only one: the login form asks
+# for an address and a password, and the password goes nowhere else.
+[mail]
+imap_host = "mail.example.com"
+smtp_host = "mail.example.com"
+# imap_port = 993
+# imap_encryption = "tls"       # or "starttls" (port 143)
+# smtp_port = 587
+# smtp_encryption = "starttls"  # or "tls" (port 465)
+
+# A personal installation that reads mail from several providers can allow
+# other servers too. Leave this off when the webmail serves other people.
+# allow_other_servers = true
+# domains = ["example.com"]     # always use the server above

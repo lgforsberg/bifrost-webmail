@@ -12,11 +12,10 @@ import (
 	"time"
 
 	webmail "github.com/lgforsberg/bifrost-webmail"
+	"github.com/lgforsberg/bifrost-webmail/internal/auth"
 	"github.com/lgforsberg/bifrost-webmail/internal/config"
-	"github.com/lgforsberg/bifrost-webmail/internal/discover"
 	"github.com/lgforsberg/bifrost-webmail/internal/server"
 	"github.com/lgforsberg/bifrost-webmail/internal/session"
-	"github.com/lgforsberg/bifrost-webmail/modules/mailhost"
 )
 
 func main() {
@@ -44,14 +43,20 @@ func main() {
 
 	srv := server.New(cfg, store, logger, webmail.TemplateFS, webmail.StaticFS)
 
-	// Register served domain(s) for login auto-discovery (no-op when unset).
-	discover.Configure(cfg.MailHost.Domains, cfg.MailHost.IMAPHost, cfg.MailHost.SMTPHost)
-
-	// Register Mail Host module if configured
-	if cfg.MailHost.Enabled {
-		mod := mailhost.New(cfg.MailHost.APIAddr, cfg.MailHost.AdminKey, cfg.MailHost.AdminEmails, cfg.MailHost.ShowSecurity, cfg.MailHost.WebmailURL)
-		srv.Modules().Register(mod)
-		logger.Info("mail host module registered", "api", cfg.MailHost.APIAddr, "admins", len(cfg.MailHost.AdminEmails))
+	if cfg.ModuleConfigured() {
+		logger.Warn("the Mail Host management module has been removed; [mailhost] enabled and admin_key are ignored")
+	}
+	switch {
+	case cfg.Mail.AllowOtherServers:
+		logger.Warn("allow_other_servers is on: people can sign in to mail servers other than this installation's own")
+	case cfg.Mail.IMAPHost == "":
+		logger.Error("no mail server is configured, so nobody can sign in: set imap_host under [mail]")
+	default:
+		logger.Info("signing people in to", "imap", cfg.Mail.IMAPHost, "smtp", cfg.Mail.SMTPHost)
+	}
+	if err := auth.TrustProxies(cfg.TrustedProxies); err != nil {
+		logger.Error("config", "err", err)
+		os.Exit(1)
 	}
 
 	httpServer := &http.Server{

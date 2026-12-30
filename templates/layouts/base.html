@@ -12,6 +12,12 @@
   <link rel="stylesheet" href="{{asset "css/editor.css"}}">
   <link rel="stylesheet" href="{{asset "css/polish.css"}}">
   <link rel="stylesheet" href="{{asset "css/mail-view.css"}}">
+  {{/* htmx would keep the last ten pages, mail included, in localStorage
+       for the Back button, where they outlive the session. With no cache,
+       Back asks the server again. The removeItem clears what an earlier
+       version left behind. */}}
+  <meta name="htmx-config" content='{"historyCacheSize":0,"refreshOnHistoryMiss":true}'>
+  <script>try { localStorage.removeItem('htmx-history-cache'); } catch (e) {}</script>
   <script src="{{asset "js/htmx.min.js"}}"></script>
   <script src="{{asset "js/tiptap-bundle.js"}}"></script>
   <script src="{{asset "js/editor.js"}}"></script>

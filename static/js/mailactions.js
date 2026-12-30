@@ -158,8 +158,9 @@
 
   // --- moving --------------------------------------------------------------
 
-  // move files uids from folder in dest, which is {role: 'archive'} or
-  // {folder: 'Family/Photos'}.
+  // move files uids from folder in dest, which is {role: 'archive'},
+  // {folder: 'Family/Photos'}, or {role: 'trash', permanent: true} to erase
+  // what is in Trash already.
   function move(folder, uids, dest) {
     if (!uids.length) return;
     var body = new URLSearchParams();
@@ -167,6 +168,9 @@
     body.set('uids', uids.join(','));
     if (dest.role) body.set('role', dest.role);
     else body.set('target', dest.folder);
+    // Erasing is asked for in so many words, and only after the person
+    // confirmed it; the server refuses to erase without this.
+    if (dest.permanent) body.set('permanent', '1');
 
     var affected = uids.map(rowFor).filter(Boolean);
     affected.forEach(function(r) { r.classList.add('is-moving'); });
@@ -272,6 +276,8 @@
         ? 'Delete this message permanently? It cannot be recovered.'
         : 'Delete ' + uids.length + ' messages permanently? They cannot be recovered.';
       if (!confirm(q)) return;
+      move(folder, uids, { role: 'trash', permanent: true });
+      return;
     }
     move(folder, uids, { role: 'trash' });
   }

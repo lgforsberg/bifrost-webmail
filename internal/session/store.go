@@ -17,6 +17,9 @@ import (
 const (
 	nonceSize  = 24
 	tokenBytes = 32
+
+	// maxAccounts bounds how many accounts one browser can be signed in to.
+	maxAccounts = 16
 )
 
 type Store struct {
@@ -59,13 +62,20 @@ type AccountSession struct {
 	SMTPEncrypt string `json:"smtp_encrypt"`
 	Username    string `json:"username"`
 	Password    string `json:"password"`
-	IsMailHost  bool   `json:"is_mail_host,omitempty"`
 }
 
 func NewStore(dbPath string, key [32]byte, idleTimeoutDays, absTimeoutDays int) (*Store, error) {
-	db, err := sql.Open("sqlite", dbPath+"?_journal_mode=WAL&_busy_timeout=5000")
+	// The driver (modernc.org/sqlite) takes its settings as _pragma values,
+	// applied to every connection in the pool. A waiting writer and WAL let
+	// the read and the write that every request makes overlap with another
+	// request's; without them one of the two fails at once.
+	db, err := sql.Open("sqlite", dbPath+"?_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_pragma=foreign_keys(1)")
 	if err != nil {
 		return nil, fmt.Errorf("opening session db: %w", err)
+	}
+	if err := checkPragmas(db); err != nil {
+		db.Close()
+		return nil, err
 	}
 
 	if err := migrate(db); err != nil {
@@ -83,6 +93,27 @@ func NewStore(dbPath string, key [32]byte, idleTimeoutDays, absTimeoutDays int) 
 	s := &Store{db: db, key: key, idleTimeoutDays: idleTimeoutDays, absTimeoutDays: absTimeoutDays}
 	go s.cleanupLoop()
 	return s, nil
+}
+
+// checkPragmas fails startup if the connection settings did not take, which
+// is what happens, silently, when a driver does not know the DSN's spelling.
+func checkPragmas(db *sql.DB) error {
+	var mode string
+	var busy, fk int
+	if err := db.QueryRow("PRAGMA journal_mode").Scan(&mode); err != nil {
+		return fmt.Errorf("reading journal_mode: %w", err)
+	}
+	if err := db.QueryRow("PRAGMA busy_timeout").Scan(&busy); err != nil {
+		return fmt.Errorf("reading busy_timeout: %w", err)
+	}
+	if err := db.QueryRow("PRAGMA foreign_keys").Scan(&fk); err != nil {
+		return fmt.Errorf("reading foreign_keys: %w", err)
+	}
+	// An in-memory database (tests) reports "memory" and cannot use WAL.
+	if (!strings.EqualFold(mode, "wal") && !strings.EqualFold(mode, "memory")) || busy < 1000 || fk != 1 {
+		return fmt.Errorf("session db settings did not apply: journal_mode=%s busy_timeout=%d foreign_keys=%d", mode, busy, fk)
+	}
+	return nil
 }
 
 func migrate(db *sql.DB) error {
@@ -194,6 +225,23 @@ func (s *Store) GetMultiple(ids []string) ([]*SingleSession, error) {
 	if len(ids) == 0 {
 		return nil, nil
 	}
+	// A cookie holds one ID per signed-in account. More than a handful is
+	// not something the application wrote.
+	if len(ids) > maxAccounts {
+		ids = ids[:maxAccounts]
+	}
+	// The same ID twice is still one account.
+	seen := make(map[string]bool, len(ids))
+	unique := ids[:0:0]
+	for _, id := range ids {
+		if id != "" && !seen[id] {
+			seen[id] = true
+			unique = append(unique, id)
+		}
+	}
+	if ids = unique; len(ids) == 0 {
+		return nil, nil
+	}
 
 	placeholders := make([]string, len(ids))
 	args := make([]any, len(ids))
@@ -252,6 +300,11 @@ func (s *Store) GetMultiple(ids []string) ([]*SingleSession, error) {
 		}
 	}
 
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("reading sessions: %w", err)
+	}
+	rows.Close()
+
 	for _, id := range expired {
 		s.Delete(id)
 	}
@@ -300,6 +353,13 @@ func (s *Store) TouchMultiple(ids []string) error {
 func (s *Store) Delete(id string) error {
 	_, err := s.db.Exec(`DELETE FROM sessions WHERE id = ?`, id)
 	return err
+}
+
+// Count returns how many sessions are stored.
+func (s *Store) Count() (int, error) {
+	var n int
+	err := s.db.QueryRow(`SELECT COUNT(*) FROM sessions`).Scan(&n)
+	return n, err
 }
 
 func (s *Store) Close() error {

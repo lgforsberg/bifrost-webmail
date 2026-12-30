@@ -1,0 +1,197 @@
+package server
+
+import (
+	"io"
+	"net/http"
+	"net/http/cookiejar"
+	"net/url"
+	"strconv"
+	"strings"
+	"testing"
+
+	"github.com/lgforsberg/bifrost-webmail/internal/config"
+)
+
+// A visitor cannot choose the mail server. Server settings posted with the
+// form are ignored, so the password is checked against the configured
+// server and a server that would accept it is never asked.
+func TestLoginIgnoresPostedServer(t *testing.T) {
+	c := newTestWebmail(t)
+
+	// A second server, where the same address has another password.
+	otherHost, otherPort := startIMAP(t, "lg@example.com", "attacker-chosen")
+
+	jar, _ := cookiejar.New(nil)
+	visitor := &testWebmail{base: c.base, client: &http.Client{Jar: jar}}
+	form := url.Values{
+		"email": {"lg@example.com"}, "password": {"attacker-chosen"},
+		"imap_host": {otherHost}, "imap_port": {strconv.Itoa(otherPort)}, "imap_encrypt": {"none"},
+		"smtp_host": {otherHost}, "smtp_port": {"2525"}, "smtp_encrypt": {"none"},
+	}
+	if visitor.signIn(t, form) {
+		t.Fatal("signed in as lg@example.com with a password only another server accepts")
+	}
+	if n := countSessions(t, c); n != 1 {
+		t.Errorf("%d sessions stored, want only the harness's own", n)
+	}
+
+	body := visitor.get(t, "/login", "")
+	mustNotContain(t, body, `name="imap_host"`, `name="smtp_host"`, "Server settings")
+}
+
+// With allow_other_servers the fields come back, and are still checked: a
+// host on this machine or an inside network is refused before anything
+// connects to it.
+func TestOtherServersAreChecked(t *testing.T) {
+	c := newTestWebmailWith(t, func(cfg *config.Config) {
+		cfg.Mail.AllowOtherServers = true
+		cfg.Mail.Domains = []string{"example.com"}
+	})
+	otherHost, otherPort := startIMAP(t, "someone@elsewhere.example", "pw")
+
+	jar, _ := cookiejar.New(nil)
+	visitor := &testWebmail{base: c.base, client: &http.Client{Jar: jar}}
+	mustContain(t, visitor.get(t, "/login", ""), `name="imap_host"`)
+
+	for _, form := range []url.Values{
+		// An internal address.
+		{"email": {"someone@elsewhere.example"}, "password": {"pw"}, "imap_host": {otherHost}, "imap_port": {"993"}},
+		// Not a mail port.
+		{"email": {"someone@elsewhere.example"}, "password": {"pw"}, "imap_host": {"93.184.216.34"}, "imap_port": {strconv.Itoa(otherPort)}},
+		// The installation's own domain, pointed elsewhere, with the
+		// password that elsewhere accepts.
+		{"email": {"lg@example.com"}, "password": {"pw"}, "imap_host": {otherHost}, "imap_port": {"993"}},
+	} {
+		if visitor.signIn(t, form) {
+			t.Errorf("signed in with %v", form)
+		}
+	}
+}
+
+// Signing in and out are refused when another site's page asks.
+func TestCrossSiteSignInAndOutAreRefused(t *testing.T) {
+	c := newTestWebmail(t)
+
+	post := func(path string, headers map[string]string, form url.Values) int {
+		req, _ := http.NewRequest("POST", c.base+path, strings.NewReader(form.Encode()))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		for k, v := range headers {
+			req.Header.Set(k, v)
+		}
+		resp, err := c.client.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		io.Copy(io.Discard, resp.Body)
+		return resp.StatusCode
+	}
+	creds := url.Values{"email": {"lg@example.com"}, "password": {"secret"}}
+
+	for _, h := range []map[string]string{
+		{"Sec-Fetch-Site": "cross-site"},
+		{"Origin": "https://evil.example.org"},
+	} {
+		if got := post("/login", h, creds); got != http.StatusForbidden {
+			t.Errorf("cross-site POST /login %v: %d, want 403", h, got)
+		}
+		if got := post("/logout", h, nil); got != http.StatusForbidden {
+			t.Errorf("cross-site POST /logout %v: %d, want 403", h, got)
+		}
+	}
+	// Still signed in: the refused sign-out did nothing.
+	mustContain(t, c.get(t, "/inbox", ""), `class="list-pane"`)
+	if n := countSessions(t, c); n != 1 {
+		t.Errorf("%d sessions after refused sign-ins, want 1", n)
+	}
+
+	if got := post("/logout", map[string]string{"Sec-Fetch-Site": "same-origin"}, nil); got != http.StatusOK {
+		t.Errorf("same-origin POST /logout: %d, want 200 after the redirect", got)
+	}
+	if n := countSessions(t, c); n != 0 {
+		t.Errorf("%d sessions after signing out, want 0", n)
+	}
+}
+
+func TestSecurityHeaders(t *testing.T) {
+	c := newTestWebmail(t)
+
+	for _, path := range []string{"/login", "/inbox", "/static/css/layout.css", "/nonexistent"} {
+		resp, err := c.client.Get(c.base + path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		csp := resp.Header.Get("Content-Security-Policy")
+		for _, want := range []string{"default-src 'self'", "object-src 'none'", "frame-ancestors 'none'", "form-action 'self'", "base-uri 'self'"} {
+			if !strings.Contains(csp, want) {
+				t.Errorf("%s: CSP %q lacks %q", path, csp, want)
+			}
+		}
+		if strings.Contains(csp, "https:") {
+			t.Errorf("%s: CSP lets pages load from any https site: %q", path, csp)
+		}
+		if got := resp.Header.Get("X-Content-Type-Options"); got != "nosniff" {
+			t.Errorf("%s: X-Content-Type-Options %q", path, got)
+		}
+		if got := resp.Header.Get("X-Frame-Options"); got != "DENY" {
+			t.Errorf("%s: X-Frame-Options %q", path, got)
+		}
+	}
+
+	// Mail is not kept by the browser or a cache in between.
+	for _, path := range []string{"/inbox", "/message/INBOX/7", "/settings"} {
+		resp, err := c.client.Get(c.base + path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if got := resp.Header.Get("Cache-Control"); got != "no-store" {
+			t.Errorf("%s: Cache-Control %q, want no-store", path, got)
+		}
+	}
+}
+
+// A session store that cannot be read answers "try again", and does not
+// send a signed-in person to the login page.
+func TestStoreFailureIsNotSignedOut(t *testing.T) {
+	c := newTestWebmail(t)
+	c.store.Close()
+
+	c.client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	resp, err := c.client.Get(c.base + "/inbox")
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusServiceUnavailable {
+		t.Errorf("status %d, want 503", resp.StatusCode)
+	}
+	if resp.Header.Get("Retry-After") == "" {
+		t.Error("no Retry-After")
+	}
+}
+
+// The login-link and admin routes of the removed Mail Host module are gone.
+func TestRemovedModuleRoutes(t *testing.T) {
+	c := newTestWebmail(t)
+	for _, path := range []string{"/auth/token/abc", "/admin", "/admin/users", "/api/mailhost/token"} {
+		resp, err := c.client.Get(c.base + path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusNotFound {
+			t.Errorf("%s: %d, want 404", path, resp.StatusCode)
+		}
+	}
+}
+
+func countSessions(t *testing.T, c *testWebmail) int {
+	t.Helper()
+	n, err := c.store.Count()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
