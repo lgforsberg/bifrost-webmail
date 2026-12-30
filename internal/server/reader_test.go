@@ -26,3 +26,22 @@ func TestInlinePicturesAreShownFromTheMessage(t *testing.T) {
 		t.Error("the picture is not listed as an attachment")
 	}
 }
+
+// Times go to the page as instants, for the browser to write in the
+// reader's own time zone; the text beside them is the UTC fallback.
+func TestTimesAreSentAsInstants(t *testing.T) {
+	c := newTestWebmail(t)
+	c.newFolder(t, "Work")
+	// 23:30 on the 29th in Oslo is 22:30 UTC, the same day; in Tokyo it is
+	// already the 30th. Only the reader's browser knows which.
+	c.seed(t, "Work", "From: Eva <eva@example.com>\r\nTo: lg@example.com\r\nSubject: Late\r\n"+
+		"Message-ID: <late-1@example.com>\r\nDate: Tue, 29 Dec 2020 23:30:00 +0100\r\n"+
+		"Content-Type: text/plain\r\n\r\nx\r\n")
+
+	list := c.get(t, "/folder/Work", "")
+	mustContain(t, list, `<time class="msg-date" datetime="2020-12-29T22:30:00Z" data-when="short">29 Dec 2020</time>`)
+
+	reader := c.get(t, "/message/Work/1", "reader-pane")
+	mustContain(t, reader, `datetime="2020-12-29T22:30:00Z" data-when="full">29 Dec 2020 22:30 UTC</time>`)
+	mustNotContain(t, reader, "+0100")
+}

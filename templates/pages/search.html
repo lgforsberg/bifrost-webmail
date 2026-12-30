@@ -29,7 +29,7 @@
         <div class="msg-content">
           <div class="msg-top-line">
             <span class="msg-from">{{.From}}</span>
-            <span class="msg-date">{{.Date}}</span>
+            <time class="msg-date" datetime="{{.DateISO}}" data-when="short">{{.Date}}</time>
           </div>
           <div class="msg-bottom-line">
             <span class="msg-subject">{{if .Subject}}{{.Subject}}{{else}}<em>(no subject)</em>{{end}}</span>

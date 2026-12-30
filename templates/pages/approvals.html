@@ -35,7 +35,7 @@
       <article class="approval-card">
         <h3 class="approval-subject">
           <a href="/message/{{folderURL $.Content.Folder}}/{{.UID}}">{{if .Subject}}{{.Subject}}{{else}}(no subject){{end}}</a>
-          <span class="message-date">{{.Date}}</span>
+          <time class="message-date" datetime="{{.DateISO}}" data-when="short">{{.Date}}</time>
         </h3>
         <dl class="approval-recipients">
           {{if .From}}

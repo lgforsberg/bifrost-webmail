@@ -72,6 +72,7 @@ func (h *Handlers) Search(w http.ResponseWriter, r *http.Request) {
 			From:    from,
 			Subject: env.Subject,
 			Date:    formatDate(env.Date),
+			DateISO: isoTime(env.Date),
 			Unread:  unread,
 			Flagged: flagged,
 			Folder:  folder,

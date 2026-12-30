@@ -192,18 +192,20 @@ func (s *Server) loadTemplates() {
 		"add": func(a, b int) int {
 			return a + b
 		},
-		"formatDate": func(t time.Time) string {
+		// A time as the instant it is, and as text for a browser that
+		// runs no script; static/js/times.js rewrites it in the reader's
+		// own time zone.
+		"isoTime": func(t time.Time) string {
 			if t.IsZero() {
 				return ""
 			}
-			now := time.Now()
-			if t.Year() == now.Year() && t.YearDay() == now.YearDay() {
-				return t.Format("15:04")
+			return t.UTC().Format(time.RFC3339)
+		},
+		"fullDate": func(t time.Time) string {
+			if t.IsZero() {
+				return ""
 			}
-			if t.Year() == now.Year() {
-				return t.Format("Jan 2")
-			}
-			return t.Format("2 Jan 2006")
+			return t.UTC().Format("2 Jan 2006 15:04 UTC")
 		},
 	}
 

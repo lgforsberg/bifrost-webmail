@@ -36,10 +36,12 @@ type inboxData struct {
 }
 
 type messageRow struct {
-	UID           uint32
-	From          string
-	Subject       string
-	Date          string
+	UID     uint32
+	From    string
+	Subject string
+	Date    string
+	// DateISO is the same instant for the browser to write in its own zone.
+	DateISO       string
 	Unread        bool
 	Flagged       bool
 	HasAttachment bool
@@ -165,6 +167,7 @@ func (h *Handlers) loadList(ctx context.Context, client *maillib.IMAPClient, lis
 			From:     from,
 			Subject:  env.Subject,
 			Date:     formatDate(env.Date),
+			DateISO:  isoTime(env.Date),
 			Unread:   unread,
 			Flagged:  flagged,
 			Selected: selected != 0 && env.UID == selected,

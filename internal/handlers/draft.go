@@ -42,6 +42,7 @@ type pendingDraft struct {
 	FromOther   bool
 	To, Cc, Bcc string
 	Date        string
+	DateISO     string
 	// Frame is the formatted version, ready for a sandboxed frame like the
 	// one messages are read in; most mail programs show that version and
 	// not the text. Text is the text version, shown when there is no
@@ -108,7 +109,7 @@ func (h *Handlers) pendingApprovals(r *http.Request, client *maillib.IMAPClient,
 		d := pendingDraft{
 			UID: env.UID, Subject: env.Subject,
 			To: formatAddressList(env.To), Cc: formatAddressList(env.Cc),
-			Date: formatDate(env.Date),
+			Date: formatDate(env.Date), DateISO: isoTime(env.Date),
 		}
 		msg, err := client.FetchMessage(ctx, folder, env.UID, true)
 		if err != nil || len(msg.Warnings) > 0 {
