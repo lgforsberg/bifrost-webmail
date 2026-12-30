@@ -2,12 +2,17 @@ package server
 
 import (
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/cookiejar"
+	"net/http/httptest"
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/lgforsberg/bifrost-webmail/internal/config"
 )
@@ -194,4 +199,91 @@ func countSessions(t *testing.T, c *testWebmail) int {
 		t.Fatal(err)
 	}
 	return n
+}
+
+// The log names requests by route, not by path: folder names and message
+// numbers stay out of it, at debug level too.
+func TestLogNamesRoutesNotPaths(t *testing.T) {
+	var buf lockedBuffer
+	logger := slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	s := &Server{logger: logger}
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /message/{folder}/{uid}", func(w http.ResponseWriter, r *http.Request) {})
+	h := s.recoverMiddleware(s.requestLog(mux))
+
+	h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest("GET", "/message/Secret%20Project/42?images=1", nil))
+	h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest("GET", "/nowhere/Secret-Project", nil))
+
+	out := buf.String()
+	if !strings.Contains(out, "GET /message/{folder}/{uid}") {
+		t.Errorf("the route is not in the log: %s", out)
+	}
+	if strings.Contains(out, "Secret") || strings.Contains(out, "42") {
+		t.Errorf("the path is in the log: %s", out)
+	}
+}
+
+type lockedBuffer struct {
+	mu sync.Mutex
+	b  strings.Builder
+}
+
+func (l *lockedBuffer) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.Write(p)
+}
+
+func (l *lockedBuffer) String() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.String()
+}
+
+// Only so many requests hold a whole message in memory at one time; the
+// rest wait, and one that waits too long is told the server is busy.
+func TestWholeMessageRequestsTakeTurns(t *testing.T) {
+	old := wholeWait
+	wholeWait = 150 * time.Millisecond
+	defer func() { wholeWait = old }()
+
+	s := &Server{whole: make(chan struct{}, maxWholeMessages)}
+	release := make(chan struct{})
+	var running, peak atomic.Int32
+	h := s.wholeMessage(func(w http.ResponseWriter, r *http.Request) {
+		n := running.Add(1)
+		for {
+			p := peak.Load()
+			if n <= p || peak.CompareAndSwap(p, n) {
+				break
+			}
+		}
+		<-release
+		running.Add(-1)
+	})
+
+	const requests = maxWholeMessages + 3
+	codes := make(chan int, requests)
+	for i := 0; i < requests; i++ {
+		go func() {
+			rec := httptest.NewRecorder()
+			h(rec, httptest.NewRequest("GET", "/message/INBOX/1", nil))
+			codes <- rec.Code
+		}()
+	}
+	// The three that found no room give up after the wait.
+	for i := 0; i < 3; i++ {
+		if code := <-codes; code != http.StatusServiceUnavailable {
+			t.Errorf("a request beyond the limit got %d, want 503", code)
+		}
+	}
+	close(release)
+	for i := 0; i < maxWholeMessages; i++ {
+		if code := <-codes; code != http.StatusOK {
+			t.Errorf("a request within the limit got %d", code)
+		}
+	}
+	if p := peak.Load(); p != maxWholeMessages {
+		t.Errorf("%d ran at once, want %d", p, maxWholeMessages)
+	}
 }

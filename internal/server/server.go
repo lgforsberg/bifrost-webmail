@@ -27,6 +27,36 @@ type Server struct {
 	assets     *assets
 	templateFS embed.FS
 	staticFS   embed.FS
+	// whole holds a slot for each request that loads a whole message.
+	whole chan struct{}
+}
+
+// maxWholeMessages is how many requests may hold a whole message in memory
+// at one time. Opening a message, downloading an attachment, answering,
+// sending and approving all fetch the message with its attachments, and
+// nothing else bounds how many of those can be in flight. The rest wait
+// their turn.
+const maxWholeMessages = 6
+
+// wholeWait is how long a request waits for its turn before saying so.
+var wholeWait = 20 * time.Second
+
+// wholeMessage lets a handler that loads whole messages run when there is
+// room for it.
+func (s *Server) wholeMessage(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		wait := time.NewTimer(wholeWait)
+		defer wait.Stop()
+		select {
+		case s.whole <- struct{}{}:
+			defer func() { <-s.whole }()
+			next(w, r)
+		case <-r.Context().Done():
+		case <-wait.C:
+			w.Header().Set("Retry-After", "10")
+			http.Error(w, "The webmail is busy with large messages right now. Please try again in a moment.", http.StatusServiceUnavailable)
+		}
+	}
 }
 
 func New(cfg *config.Config, store *session.Store, logger *slog.Logger, templateFS, staticFS embed.FS) *Server {
@@ -44,6 +74,7 @@ func New(cfg *config.Config, store *session.Store, logger *slog.Logger, template
 		logger:     logger,
 		templateFS: templateFS,
 		staticFS:   staticFS,
+		whole:      make(chan struct{}, maxWholeMessages),
 	}
 
 	var err error
@@ -73,18 +104,18 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /{$}", s.requireAuth(h.Inbox))
 	mux.HandleFunc("GET /inbox", s.requireAuth(h.Inbox))
 	mux.HandleFunc("GET /folder/{folder}", s.requireAuth(h.FolderView))
-	mux.HandleFunc("GET /message/{folder}/{uid}", s.requireAuth(h.MessageView))
-	mux.HandleFunc("GET /compose", s.requireAuth(h.ComposeForm))
-	mux.HandleFunc("POST /compose/send", s.requireAuth(s.requireCSRF(h.ComposeSend)))
-	mux.HandleFunc("POST /compose/draft", s.requireAuth(s.requireCSRF(h.ComposeDraft)))
+	mux.HandleFunc("GET /message/{folder}/{uid}", s.requireAuth(s.wholeMessage(h.MessageView)))
+	mux.HandleFunc("GET /compose", s.requireAuth(s.wholeMessage(h.ComposeForm)))
+	mux.HandleFunc("POST /compose/send", s.requireAuth(s.requireCSRF(s.wholeMessage(h.ComposeSend))))
+	mux.HandleFunc("POST /compose/draft", s.requireAuth(s.requireCSRF(s.wholeMessage(h.ComposeDraft))))
 	mux.HandleFunc("GET /search", s.requireAuth(h.Search))
 	// Folders by what they are for, whatever the server calls them.
 	for _, role := range []string{"drafts", "sent", "archive", "trash", "junk"} {
 		mux.HandleFunc("GET /"+role, s.requireAuth(h.RoleView(role)))
 	}
-	mux.HandleFunc("GET /approvals", s.requireAuth(h.Approvals))
-	mux.HandleFunc("POST /approvals/approve", s.requireAuth(s.requireCSRF(h.ApproveMessage)))
-	mux.HandleFunc("POST /approvals/reject", s.requireAuth(s.requireCSRF(h.RejectMessage)))
+	mux.HandleFunc("GET /approvals", s.requireAuth(s.wholeMessage(h.Approvals)))
+	mux.HandleFunc("POST /approvals/approve", s.requireAuth(s.requireCSRF(s.wholeMessage(h.ApproveMessage))))
+	mux.HandleFunc("POST /approvals/reject", s.requireAuth(s.requireCSRF(s.wholeMessage(h.RejectMessage))))
 
 	// Account management
 	mux.HandleFunc("GET /accounts/add", s.requireAuth(h.AddAccountPage))
@@ -115,8 +146,8 @@ func (s *Server) Handler() http.Handler {
 
 	// Attachment download
 	// By position in the message; the trailing name is for the browser.
-	mux.HandleFunc("GET /attachment/{folder}/{uid}/{index}/{filename}", s.requireAuth(h.DownloadAttachment))
-	mux.HandleFunc("GET /attachment/{folder}/{uid}/{index}", s.requireAuth(h.DownloadAttachment))
+	mux.HandleFunc("GET /attachment/{folder}/{uid}/{index}/{filename}", s.requireAuth(s.wholeMessage(h.DownloadAttachment)))
+	mux.HandleFunc("GET /attachment/{folder}/{uid}/{index}", s.requireAuth(s.wholeMessage(h.DownloadAttachment)))
 
 	return s.recoverMiddleware(s.securityHeaders(s.requestLog(limitBody(mux))))
 }
@@ -304,7 +335,7 @@ func (s *Server) recoverMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		defer func() {
 			if rec := recover(); rec != nil {
-				s.logger.Error("panic recovered", "panic", rec, "path", r.URL.Path)
+				s.logger.Error("panic recovered", "panic", rec, "route", route(r))
 				http.Error(w, "internal error", http.StatusInternalServerError)
 			}
 		}()
@@ -318,9 +349,19 @@ func (s *Server) requestLog(next http.Handler) http.Handler {
 			next.ServeHTTP(w, r)
 			return
 		}
-		s.logger.Debug("request", "method", r.Method, "path", r.URL.Path)
 		next.ServeHTTP(w, r)
+		s.logger.Debug("request", "route", route(r))
 	})
+}
+
+// route names a request for the log by the pattern it matched, such as
+// "GET /message/{folder}/{uid}", and never by its path: paths carry folder
+// names, and a log is read by more people than a mailbox is.
+func route(r *http.Request) string {
+	if r.Pattern != "" {
+		return r.Pattern
+	}
+	return r.Method + " (no route)"
 }
 
 func isHTMXRequest(r *http.Request) bool {
