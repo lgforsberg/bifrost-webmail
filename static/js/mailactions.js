@@ -85,6 +85,9 @@
     flash.messages.forEach(function(m, i) { toast(m, flash.warn && i > 0); });
   });
 
+  // Mail arrived while the page was open (static/js/live.js).
+  document.addEventListener('webmail:newmail', function() { toast('New mail in the Inbox'); });
+
   // --- selection -----------------------------------------------------------
 
   function setChecked(row, on) {

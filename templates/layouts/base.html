@@ -26,6 +26,7 @@
   <script src="{{asset "js/panes.js"}}"></script>
   <script src="{{asset "js/mailactions.js"}}"></script>
   <script src="{{asset "js/nav.js"}}"></script>
+  <script src="{{asset "js/live.js"}}"></script>
   <script>
     (function() {
       var width = localStorage.getItem('webmail-list-width');
@@ -59,7 +60,7 @@
   </script>
   {{if .CSRFToken}}<meta name="csrf-token" content="{{.CSRFToken}}">{{end}}
 </head>
-<body hx-ext="sse">
+<body>
   <a href="#main-content" class="skip-link">Skip to content</a>
   {{if .Session}}
   <div class="app-shell">

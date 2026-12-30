@@ -50,7 +50,7 @@ scripts/             — Tiptap bundler
 | Layer | Technology | Role |
 |-------|-----------|------|
 | Rendering | Go `html/template` | Server-side HTML — per-page template cloning to avoid `{{define}}` collisions |
-| Interactivity | htmx | Partial updates, SSE connection, `HX-Redirect` for account switching and auth |
+| Interactivity | htmx | Partial updates, `HX-Redirect` for account switching and auth |
 | Client state | Alpine.js | Folder management, dropdowns, theme toggle, keyboard shortcuts |
 | Design tokens | Open Props | Spacing, sizing, easing, with custom neutral color palette |
 | Icons | Lucide | Inline SVG stroke icons for sidebar navigation |
@@ -72,7 +72,7 @@ scripts/             — Tiptap bundler
 | Search | Server-side IMAP search by sender, subject, body, date, flags |
 | Sign-in | An installation serves one mail server, named under `[mail]`. The login form asks for an address and a password, and the password is checked against that server and no other; nothing a visitor types chooses where it goes. With `allow_other_servers = true` the webmail also works as a client for other providers: a few large ones are recognised by exact domain or by their mail exchangers, and "Server settings" lets people type a server, which must be a public host on a mail port and is always encrypted. Addresses in `domains` use the configured server regardless. |
 | Multi-account | Vertical account bar, shown once there are two or more accounts (with one, "Add account" sits in the sidebar footer), per-account independent sessions. Add/remove/switch with full page reload via `HX-Redirect`. |
-| Real-time | SSE with periodic IMAP polling, live unread counts, new mail notifications |
+| Live updates | The page opens one stream (`GET /events`, `static/js/live.js`) and the unread badge, the approvals badge and the phone's menu dot follow it; new mail is announced. The server asks the mail server every 30 seconds with `STATUS` (numbers, no messages), once per account however many tabs are open, and says something only when a number changed. A session can hold six streams. A stream ends when its session does. |
 | Approval flow | Drafts an agent left with the `$PendingApproval` IMAP keyword are listed under Approvals with everything that would go out: the sender the draft names (flagged when it is not the address signed in with), To, Cc, Bcc, attachments, and the message in the version recipients will read, which is the formatted one when there is one, shown in the same kind of sandboxed frame as received mail. Approve sends that draft and no other (the request names its UID and Message-ID, and both must still match a pending draft in Drafts); Reject moves it to Trash; Edit opens it in Compose, where saving keeps it pending. A draft addressed to nobody, or one that could not be read in full, can be edited or rejected but not approved. One unreadable draft does not hide the rest. |
 | Settings | Your name, as recipients see it in From. Kept per mail address on the server, so it follows the account across browsers. |
 | Keyboard shortcuts | `j`/`k` navigate, `Enter` open, `x` select, `Esc` clear selection, `g`+`i`/`d`/`s`/`a`/`j`/`t` go to Inbox/Drafts/Sent/Archive/Junk/Trash, `c` compose, `r` reply, `a` reply all, `f` forward, `e` archive, `v` move, `#` delete (on the selection when there is one, otherwise the open message), `?` all shortcuts |

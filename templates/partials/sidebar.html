@@ -1,5 +1,5 @@
 {{define "sidebar.html"}}
-<aside class="sidebar" id="sidebar" hx-ext="sse" sse-connect="/events">
+<aside class="sidebar" id="sidebar">
   <div class="sidebar-header">
     <span class="sidebar-email" title="{{.Account.Email}}">{{.Account.Email}}</span>
     <button type="button" class="sidebar-close" data-nav-close aria-label="Close menu">
@@ -110,34 +110,6 @@
   </div>
 </aside>
 
-<script>
-document.addEventListener('htmx:sseMessage', function(e) {
-  if (e.detail.type !== 'unreadCount') return;
-  try {
-    var data = JSON.parse(e.detail.data);
-    var inboxBadge = document.getElementById('badge-inbox');
-    var approvalBadge = document.getElementById('badge-approvals');
-    var menuDot = document.getElementById('badge-menu');
-    if (menuDot) menuDot.hidden = !(data.inbox > 0);
-    if (inboxBadge) {
-      if (data.inbox > 0) {
-        inboxBadge.textContent = data.inbox;
-        inboxBadge.style.display = '';
-      } else {
-        inboxBadge.style.display = 'none';
-      }
-    }
-    if (approvalBadge) {
-      if (data.approvals > 0) {
-        approvalBadge.textContent = data.approvals;
-        approvalBadge.style.display = '';
-      } else {
-        approvalBadge.style.display = 'none';
-      }
-    }
-  } catch(err) {}
-});
-</script>
 {{end}}
 
 {{/*

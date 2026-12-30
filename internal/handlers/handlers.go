@@ -19,6 +19,8 @@ type Handlers struct {
 	auth   *auth.Auth
 	pages  map[string]*template.Template
 	logger *slog.Logger
+	// live shares the mail server's answers between an account's streams.
+	live *liveCounts
 }
 
 func New(cfg *config.Config, store *session.Store, a *auth.Auth, pages map[string]*template.Template, logger *slog.Logger) *Handlers {
@@ -28,6 +30,7 @@ func New(cfg *config.Config, store *session.Store, a *auth.Auth, pages map[strin
 		auth:   a,
 		pages:  pages,
 		logger: logger,
+		live:   newLiveCounts(),
 	}
 }
 
