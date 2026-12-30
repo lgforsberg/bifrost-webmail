@@ -142,9 +142,20 @@ func TestReaderBody(t *testing.T) {
 		`<a href="https://example.com/album?id=1&amp;x=2" target="_blank" rel="noopener noreferrer">`,
 		`2</a>). Bring &lt;cake&gt;!`)
 
+	// Images from the web stay out until asked for.
 	html := c.get(t, "/message/Family/2", "reader-pane")
-	mustContain(t, html, `sandbox="allow-same-origin"`, "/proxy/image?url=https%3A%2F%2Fexample.com%2Fp.png", "blocked:alert(1)")
-	mustNotContain(t, html, "allow-popups", "allow-scripts", "javascript:")
+	mustContain(t, html, `sandbox="allow-same-origin"`, "blocked:alert(1)",
+		`class="images-hidden"`, `hx-get="/message/Family/2?images=1"`)
+	mustNotContain(t, html, "allow-popups", "allow-scripts", "javascript:", "example.com/p.png", "p.png")
+
+	shown := c.get(t, "/message/Family/2?images=1", "reader-pane")
+	mustContain(t, shown, "/proxy/image?url=https%3A%2F%2Fexample.com%2Fp.png")
+	mustNotContain(t, shown, `class="images-hidden"`)
+
+	// No note when there is nothing to hide.
+	mustNotContain(t, plain, `class="images-hidden"`)
+	// The message list never carries it, only the open message.
+	mustNotContain(t, c.get(t, "/folder/Family", ""), "Show images")
 }
 
 // --- helpers ---------------------------------------------------------------

@@ -36,16 +36,66 @@ func HTML(input string) string {
 	return s
 }
 
-// ProxifyImages rewrites remote image src attributes to go through the proxy.
-func ProxifyImages(html, proxyBase string) string {
-	imgRe := regexp.MustCompile(`(?i)(src\s*=\s*["'])(https?://[^"']+)(["'])`)
-	return imgRe.ReplaceAllStringFunc(html, func(match string) string {
-		sub := imgRe.FindStringSubmatch(match)
-		if len(sub) < 4 {
-			return match
+// A remote reference is an absolute web address or a protocol-relative one
+// ("//host/x.png"). Attribute values are matched however they are quoted.
+const remoteURL = `(?:https?:)?//`
+
+var (
+	// remoteAttrRe matches src, background and poster attributes that point
+	// at the web. Group 1 is the attribute up to the value; the address is
+	// in group 2, 3 or 4 depending on the quoting.
+	remoteAttrRe = regexp.MustCompile(`(?i)(\s(?:src|background|poster)\s*=\s*)` +
+		`(?:"\s*(` + remoteURL + `[^"]*?)\s*"|'\s*(` + remoteURL + `[^']*?)\s*'|(` + remoteURL + `[^\s>"']+))`)
+	// remoteCSSRe matches a CSS url() that points at the web, in a style
+	// block or a style attribute (where quotes may be written &quot;).
+	remoteCSSRe = regexp.MustCompile(`(?i)url\(\s*(?:"\s*(` + remoteURL + `[^"]*?)\s*"|'\s*(` + remoteURL + `[^']*?)\s*'|&quot;\s*(` + remoteURL + `.*?)\s*&quot;|(` + remoteURL + `[^)\s"']*))\s*\)`)
+	srcsetRe    = regexp.MustCompile(`(?i)\s(?:srcset|imagesrcset)\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)`)
+)
+
+// RemoteImages handles everything in a message that the browser would fetch
+// from the web on opening it: src, background and poster attributes and CSS
+// url()s. Fetching them tells the sender that, when and roughly where the
+// message was read, so by default they are removed. With show set they go
+// through the image proxy at proxyBase instead. srcset is always dropped
+// (the proxy takes one address per image, and src stays as the fallback).
+// It returns the HTML and how many remote references it found, so the
+// reader can offer to show them.
+func RemoteImages(s, proxyBase string, show bool) (string, int) {
+	found := 0
+	proxied := func(raw string) string {
+		u := strings.TrimSpace(html.UnescapeString(raw))
+		if strings.HasPrefix(u, "//") {
+			u = "https:" + u
 		}
-		return sub[1] + proxyBase + "?url=" + url.QueryEscape(sub[2]) + sub[3]
+		return proxyBase + "?url=" + url.QueryEscape(u)
+	}
+	first := func(groups []string) string {
+		for _, g := range groups {
+			if g != "" {
+				return g
+			}
+		}
+		return ""
+	}
+
+	s = srcsetRe.ReplaceAllString(s, "")
+	s = remoteAttrRe.ReplaceAllStringFunc(s, func(m string) string {
+		sub := remoteAttrRe.FindStringSubmatch(m)
+		found++
+		if !show {
+			return ""
+		}
+		return sub[1] + `"` + proxied(first(sub[2:])) + `"`
 	})
+	s = remoteCSSRe.ReplaceAllStringFunc(s, func(m string) string {
+		sub := remoteCSSRe.FindStringSubmatch(m)
+		found++
+		if !show {
+			return "none"
+		}
+		return "url(" + proxied(first(sub[1:])) + ")"
+	})
+	return s, found
 }
 
 // PlainText converts plain text to safe HTML with link detection and whitespace preservation.

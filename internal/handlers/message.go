@@ -16,6 +16,10 @@ type messageViewData struct {
 	FolderDisplay string
 	FolderPath    string
 	Error         string
+	// RemoteImages is how many web images the message refers to.
+	// ImagesShown says whether they were loaded (?images=1) or left out.
+	RemoteImages int
+	ImagesShown  bool
 }
 
 // MessageView opens one message. An htmx request aimed at the reading pane
@@ -70,7 +74,8 @@ func (h *Handlers) MessageView(w http.ResponseWriter, r *http.Request) {
 			msg.Folder = folder
 			if msg.HTMLBody != "" {
 				msg.HTMLBody = sanitize.HTML(msg.HTMLBody)
-				msg.HTMLBody = sanitize.ProxifyImages(msg.HTMLBody, "/proxy/image")
+				reader.ImagesShown = r.URL.Query().Get("images") == "1"
+				msg.HTMLBody, reader.RemoteImages = sanitize.RemoteImages(msg.HTMLBody, "/proxy/image", reader.ImagesShown)
 			}
 			reader.Message = msg
 			title = msg.Subject

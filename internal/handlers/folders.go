@@ -150,6 +150,11 @@ func folderLabel(folder, role, delim string) string {
 	if label, ok := roleLabels[role]; ok {
 		return label
 	}
+	// INBOX is the inbox on every server (RFC 3501), even before anything
+	// has listed the folders to say so.
+	if strings.EqualFold(folder, "INBOX") {
+		return roleLabels[roleInbox]
+	}
 	if delim != "" {
 		return strings.ReplaceAll(folder, delim, " / ")
 	}

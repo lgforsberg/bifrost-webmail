@@ -20,3 +20,45 @@ func TestLinkifyText(t *testing.T) {
 		}
 	}
 }
+
+func TestRemoteImages(t *testing.T) {
+	const p = "/proxy/image?url="
+	for _, tc := range []struct {
+		in, hidden, shown string
+		n                 int
+	}{
+		{`<img src="https://t.example/p.gif?u=1&amp;m=2" alt="Logo">`,
+			`<img alt="Logo">`,
+			`<img src="` + p + `https%3A%2F%2Ft.example%2Fp.gif%3Fu%3D1%26m%3D2" alt="Logo">`, 1},
+		{`<img alt=x src='//cdn.example/a.png'>`,
+			`<img alt=x>`,
+			`<img alt=x src="` + p + `https%3A%2F%2Fcdn.example%2Fa.png">`, 1},
+		{`<img src=http://a.example/b.png width=1>`,
+			`<img width=1>`,
+			`<img src="` + p + `http%3A%2F%2Fa.example%2Fb.png" width=1>`, 1},
+		{`<td background="https://a.example/bg.jpg">`,
+			`<td>`,
+			`<td background="` + p + `https%3A%2F%2Fa.example%2Fbg.jpg">`, 1},
+		{`<div style="background:#fff url(&quot;https://a.example/x.png&quot;) no-repeat">`,
+			`<div style="background:#fff none no-repeat">`,
+			`<div style="background:#fff url(` + p + `https%3A%2F%2Fa.example%2Fx.png) no-repeat">`, 1},
+		{`<style>.h{background-image:url('https://a.example/h.png')}</style>`,
+			`<style>.h{background-image:none}</style>`,
+			`<style>.h{background-image:url(` + p + `https%3A%2F%2Fa.example%2Fh.png)}</style>`, 1},
+		{`<img srcset="https://a.example/2x.png 2x" src="data:image/png;base64,AAAA">`,
+			`<img src="data:image/png;base64,AAAA">`,
+			`<img src="data:image/png;base64,AAAA">`, 0},
+		{`<img src="cid:logo@x" data-src="https://a.example/lazy.png">`,
+			`<img src="cid:logo@x" data-src="https://a.example/lazy.png">`,
+			`<img src="cid:logo@x" data-src="https://a.example/lazy.png">`, 0},
+	} {
+		got, n := RemoteImages(tc.in, "/proxy/image", false)
+		if got != tc.hidden || n != tc.n {
+			t.Errorf("hidden %q\n got %s (%d)\nwant %s (%d)", tc.in, got, n, tc.hidden, tc.n)
+		}
+		got, n = RemoteImages(tc.in, "/proxy/image", true)
+		if got != tc.shown || n != tc.n {
+			t.Errorf("shown %q\n got %s (%d)\nwant %s (%d)", tc.in, got, n, tc.shown, tc.n)
+		}
+	}
+}

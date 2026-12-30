@@ -314,8 +314,17 @@
   fill: currentColor;
   stroke-width: 0;
 }
-.folder-item:hover .folder-menu-btn {
+.folder-item:hover .folder-menu-btn,
+.folder-item:focus-within .folder-menu-btn {
   opacity: 1;
+}
+/* No hover on touch screens: always show it, with room for a finger. */
+@media (hover: none) {
+  .folder-menu-btn {
+    opacity: 1;
+    padding: 0.625rem;
+    right: 0;
+  }
 }
 .folder-menu-btn:hover {
   color: var(--text-primary);
@@ -396,10 +405,141 @@
   .account-bar {
     display: none;
   }
-  .sidebar {
-    display: none;
-  }
   .content {
     padding: 1rem;
+  }
+}
+
+/*
+ * Phones: a slim bar on top (menu, account, compose), and the sidebar as a
+ * drawer that slides in from the left over a backdrop. static/js/nav.js
+ * sets .nav-open on .app-shell. Closed, the drawer is visibility: hidden,
+ * so it is out of the tab order and the accessibility tree too.
+ */
+.mobile-bar,
+.sidebar-close {
+  display: none;
+}
+@media (max-width: 768px) {
+  .mobile-bar {
+    display: flex;
+    align-items: center;
+    gap: 0.25rem;
+    flex-shrink: 0;
+    height: 3rem;
+    padding: 0 0.25rem;
+    background: var(--bg-sidebar);
+    border-bottom: 1px solid var(--border-subtle);
+  }
+  .mobile-bar-title {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: var(--text-sm);
+    font-weight: var(--weight-medium);
+    color: var(--text-primary);
+  }
+  .mobile-bar-btn,
+  .sidebar-close {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 2.75rem;
+    height: 2.75rem;
+    flex-shrink: 0;
+    padding: 0;
+    border: none;
+    border-radius: var(--radius-md);
+    background: none;
+    color: var(--text-secondary);
+    cursor: pointer;
+  }
+  .mobile-bar-btn:hover,
+  .mobile-bar-btn:focus-visible,
+  .sidebar-close:hover,
+  .sidebar-close:focus-visible {
+    color: var(--text-primary);
+    background: var(--bg-surface-hover);
+  }
+  .mobile-bar-btn svg,
+  .sidebar-close svg {
+    width: 22px;
+    height: 22px;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 2;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+  .mobile-bar-dot {
+    position: absolute;
+    top: 0.625rem;
+    right: 0.5rem;
+    width: 0.5rem;
+    height: 0.5rem;
+    border-radius: 50%;
+    background: var(--accent);
+    box-shadow: 0 0 0 2px var(--bg-sidebar);
+  }
+  .mobile-bar-dot[hidden] {
+    display: none;
+  }
+
+  .sidebar {
+    position: fixed;
+    inset: 0 auto 0 0;
+    z-index: 50;
+    width: min(20rem, 85vw);
+    min-width: 0;
+    height: 100%;
+    max-height: none;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    border-right: 1px solid var(--border-subtle);
+    border-bottom: none;
+    box-shadow: 0 0 2rem rgb(0 0 0 / 0.35);
+    transform: translateX(-100%);
+    visibility: hidden;
+    transition: transform var(--transition-normal), visibility 0s linear 200ms;
+  }
+  .nav-open .sidebar {
+    transform: none;
+    visibility: visible;
+    transition: transform var(--transition-normal);
+  }
+  .sidebar-header {
+    display: flex;
+    align-items: center;
+    gap: 0.25rem;
+    padding: 0.25rem 0.25rem 0.5rem 0.5rem;
+  }
+  .sidebar-email {
+    flex: 1;
+    min-width: 0;
+  }
+  .sidebar-close {
+    display: inline-flex;
+  }
+  /* Finger-sized rows in the drawer. */
+  .sidebar .nav-item {
+    min-height: 2.75rem;
+  }
+  .nav-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 49;
+    background: rgb(0 0 0 / 0.5);
+  }
+  .nav-backdrop[hidden] {
+    display: none;
+  }
+}
+@media (max-width: 768px) and (prefers-reduced-motion: reduce) {
+  .sidebar,
+  .nav-open .sidebar {
+    transition: none;
   }
 }

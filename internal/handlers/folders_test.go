@@ -75,3 +75,17 @@ func TestParseUIDs(t *testing.T) {
 		}
 	}
 }
+
+func TestFolderLabel(t *testing.T) {
+	for _, tc := range []struct{ folder, role, delim, want string }{
+		{"INBOX", "", "", "Inbox"},
+		{"Inbox", roleInbox, "/", "Inbox"},
+		{"Deleted Items", roleTrash, "/", "Trash"},
+		{"Lists/Exakt", "", "/", "Lists / Exakt"},
+		{"Lists/Exakt", "", "", "Lists/Exakt"},
+	} {
+		if got := folderLabel(tc.folder, tc.role, tc.delim); got != tc.want {
+			t.Errorf("folderLabel(%q, %q, %q) = %q, want %q", tc.folder, tc.role, tc.delim, got, tc.want)
+		}
+	}
+}
