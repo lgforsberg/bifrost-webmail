@@ -208,7 +208,7 @@ func (h *Handlers) startFrom(ctx context.Context, acct *session.AccountSession, 
 		if msg.HTMLBody != "" {
 			var dropped bool
 			if cd.HTML, dropped = sanitize.Draft(msg.HTMLBody); dropped {
-				cd.Info = "This draft has pictures that are loaded from the web. They are not shown here, and saving or sending from this page leaves them out."
+				cd.Info = "This draft has pictures in its text that cannot be shown here. Saving or sending from this page takes them out of the text. Any that are attached to the draft stay attached."
 			}
 		}
 		cd.InReplyTo, cd.References = msg.InReplyTo, strings.Join(msg.References, " ")

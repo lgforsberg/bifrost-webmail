@@ -78,6 +78,10 @@ type cleaner struct {
 	// that would have loaded from somewhere was taken out.
 	remote  int
 	dropped bool
+	// nodes counts what has been written into the cleaned tree, and
+	// carried the bytes of the message's own pictures written into it.
+	nodes   int
+	carried int
 }
 
 // maxDepth bounds how deep the cleaned tree goes. The parser has a limit of
@@ -85,23 +89,157 @@ type cleaner struct {
 // content is left out.
 const maxDepth = 256
 
+// maxNodes bounds the tree a message is parsed into and the one written
+// out. A browser's parsing rules let a small piece of HTML ask for a very
+// large tree (see parseCost), and a real message, however long, stays far
+// below this.
+const maxNodes = 400_000
+
+// maxCarried bounds the pictures of the message that are written into its
+// HTML, counted each time one is used: a picture referred to four hundred
+// times would otherwise be written out four hundred times.
+const maxCarried = 12 << 20
+
 func (c *cleaner) clean(src string) string {
+	if parseCost(src) > maxNodes {
+		return c.textOnly(src)
+	}
 	doc, err := html.Parse(strings.NewReader(src))
 	if err != nil {
-		// The parser gives up only on input built to exhaust it. Show
-		// what was sent as the text it is.
-		return "<pre>" + html.EscapeString(src) + "</pre>"
+		// The parser gives up only on input built to exhaust it.
+		return c.textOnly(src)
 	}
 	root := &html.Node{Type: html.ElementNode, DataAtom: atom.Div, Data: "div"}
 	c.children(root, doc, 0)
+	if c.nodes > maxNodes {
+		return c.textOnly(src)
+	}
 
 	var buf bytes.Buffer
 	for n := root.FirstChild; n != nil; n = n.NextSibling {
 		if err := html.Render(&buf, n); err != nil {
-			return "<pre>" + html.EscapeString(src) + "</pre>"
+			return c.textOnly(src)
 		}
 	}
 	return buf.String()
+}
+
+// Elements a browser re-opens by itself: when one is left open and a new
+// paragraph or table cell starts, the parser makes a fresh copy of it
+// there (HTML's "active formatting elements").
+var formatting = map[string]bool{
+	"a": true, "b": true, "big": true, "code": true, "em": true, "font": true, "i": true,
+	"nobr": true, "s": true, "small": true, "strike": true, "strong": true, "tt": true, "u": true,
+}
+
+// parseCost estimates, from above, how many nodes parsing src makes,
+// without making them. Most HTML costs a node per tag and per run of text.
+// The exception is formatting left open: two hundred unclosed <b> followed
+// by ten thousand <p> is two million elements, because each paragraph gets
+// its own copy of every one of them. So every tag and every run of text is
+// charged for the formatting elements open at that point, and a closing
+// formatting tag for the copies its mismatched closing can make.
+//
+// The count stops as soon as it passes maxNodes.
+func parseCost(src string) int {
+	z := html.NewTokenizer(strings.NewReader(src))
+	cost, open := 0, 0
+	for cost <= maxNodes {
+		switch z.Next() {
+		case html.ErrorToken:
+			return cost
+		case html.TextToken:
+			cost += 1 + open
+		case html.StartTagToken, html.SelfClosingTagToken:
+			name, _ := z.TagName()
+			cost += 1 + open
+			if formatting[string(name)] {
+				open++
+			}
+		case html.EndTagToken:
+			name, _ := z.TagName()
+			cost++
+			if formatting[string(name)] {
+				cost += min(8*open, 32)
+				if open > 0 {
+					open--
+				}
+			}
+		}
+	}
+	return cost
+}
+
+// Tags that start a new line when a message is shown as its text alone.
+var lineBreaking = map[string]bool{
+	"address": true, "blockquote": true, "br": true, "dd": true, "div": true, "dt": true,
+	"h1": true, "h2": true, "h3": true, "h4": true, "h5": true, "h6": true, "hr": true,
+	"li": true, "p": true, "pre": true, "table": true, "tr": true,
+}
+
+// maxTextLines is how many lines of a message shown as text alone are
+// written out.
+const maxTextLines = 20_000
+
+// textOnly is what is shown of HTML that cannot be shown as written: its
+// text, a paragraph to a line, read off the tags without building anything.
+func (c *cleaner) textOnly(src string) string {
+	var out strings.Builder
+	if c.css {
+		// In a message, say so. In a draft the words would become part
+		// of what is sent.
+		out.WriteString("<p><em>This message's formatting could not be shown. Its text follows.</em></p>")
+	}
+	var line strings.Builder
+	lines, skip := 0, ""
+	flush := func() {
+		text := strings.Join(strings.Fields(line.String()), " ")
+		line.Reset()
+		if text == "" {
+			return
+		}
+		if lines++; lines <= maxTextLines {
+			out.WriteString("<p>" + html.EscapeString(text) + "</p>")
+		}
+	}
+
+	z := html.NewTokenizer(strings.NewReader(src))
+	for lines <= maxTextLines {
+		tt := z.Next()
+		if tt == html.ErrorToken {
+			break
+		}
+		switch tt {
+		case html.TextToken:
+			if skip == "" {
+				line.Write(z.Text())
+			}
+		case html.StartTagToken, html.EndTagToken, html.SelfClosingTagToken:
+			raw, _ := z.TagName()
+			name := string(raw)
+			switch {
+			case skip != "":
+				if tt == html.EndTagToken && name == skip {
+					skip = ""
+				}
+			case tt == html.StartTagToken && elements[name] == discard || tt == html.StartTagToken && name == "style":
+				// Not text of the message. Elements that never have
+				// content have no closing tag to wait for.
+				switch name {
+				case "meta", "link", "base", "input", "source", "track", "param", "area", "embed", "frame":
+				default:
+					skip = name
+				}
+			case lineBreaking[name]:
+				flush()
+			}
+		}
+	}
+	flush()
+	if lines > maxTextLines {
+		out.WriteString("<p><em>The rest of the message is not shown here.</em></p>")
+	}
+	return out.String()
 }
 
 // What happens to an element.
@@ -153,6 +291,9 @@ func (c *cleaner) children(dst, src *html.Node, depth int) {
 		return
 	}
 	for n := src.FirstChild; n != nil; n = n.NextSibling {
+		if c.nodes++; c.nodes > maxNodes {
+			return
+		}
 		switch n.Type {
 		case html.TextNode:
 			dst.AppendChild(&html.Node{Type: html.TextNode, Data: n.Data})
@@ -389,17 +530,22 @@ func (c *cleaner) picture(raw string) string {
 	switch scheme {
 	case "cid":
 		if c.opts.Inline == nil {
-			// Not a picture that loads from anywhere; nothing to report.
+			// A picture that came with the message and cannot be
+			// carried along here. Nothing would have been fetched,
+			// but it is a picture that is no longer there.
+			c.dropped = true
 			return ""
 		}
 		id, err := url.PathUnescape(rest)
 		if err != nil {
 			id = rest
 		}
-		if data := c.opts.Inline(id); carriedPictureRe.MatchString(data) {
-			return data
+		data := c.opts.Inline(id)
+		if !carriedPictureRe.MatchString(data) || c.carried+len(data) > maxCarried {
+			return ""
 		}
-		return ""
+		c.carried += len(data)
+		return data
 	case "http", "https":
 		address, ok = webAddress(scheme, rest)
 	case "":
@@ -431,7 +577,8 @@ const (
 // than a pattern can follow (escapes, @import, image-set and so on), so
 // rather than follow them, anything that uses one is left out:
 //
-//   - a backslash anywhere, which is how CSS spells a character indirectly;
+//   - a backslash that could be spelling a name indirectly (see
+//     plainEscapes);
 //   - any function that takes an address other than a plainly written url();
 //   - rules that load something (@import, @font-face), when they are not
 //     written in the ordinary way that lets them be taken out cleanly.
@@ -443,17 +590,80 @@ const (
 var (
 	cssCommentRe = regexp.MustCompile(`(?s)/\*.*?(?:\*/|$)`)
 	// Functions that fetch, or that old browsers ran.
-	cssRefusedRe = regexp.MustCompile(`(?i)image-set\s*\(|\bimage\s*\(|cross-fade\s*\(|element\s*\(|\bsrc\s*\(|expression\s*\(|behavior\s*:|-moz-binding|@import|@namespace|@font-face`)
+	cssRefusedRe = regexp.MustCompile(`(?i)image-set\s*\(|\bimage\s*\(|cross-fade\s*\(|element\s*\(|\bsrc\s*\(|expression\s*\(|(?:^|[^a-z0-9_-])behavior\s*:|-moz-binding|@import|@namespace|@font-face`)
 	// Rules that only ever load something, in the form they are normally
 	// written. They are taken out so that the rest of the sheet can stay;
 	// one written any other way is caught by cssRefusedRe.
-	cssImportRe   = regexp.MustCompile(`(?i)@(?:import|charset)\b[^;{}]*;`)
+	// The address of an @import may itself contain semicolons (a font
+	// service's "wght@400;700"), so it is matched as the string or url()
+	// it is, and the rule ends at the semicolon after that.
+	cssImportRe   = regexp.MustCompile(`(?i)@import\s*(?:url\(\s*(?:"[^"\\]*"|'[^'\\]*'|[^"'()\\]*)\s*\)|"[^"\\]*"|'[^'\\]*')[^;{}"'\\]*(?:;|$)|@charset\s*(?:"[^"\\]*"|'[^'\\]*')\s*(?:;|$)`)
 	cssFontFaceRe = regexp.MustCompile(`(?is)@font-face\s*\{[^{}]*\}`)
 	cssURLStartRe = regexp.MustCompile(`(?i)url\s*\(`)
 	// A url() written out in full: quoted or bare, no escapes, nothing
 	// nested. Group 1, 2 or 3 is the address.
 	cssURLRe = regexp.MustCompile(`^(?i)url\(\s*(?:"([^"\\()<>]*)"|'([^'\\()<>]*)'|([^"'()\s\\<>]*))\s*\)`)
 )
+
+// plainEscapes reports whether every backslash in a piece of CSS is one
+// that cannot be part of spelling a name this code looks for.
+//
+// In CSS "\75rl(" is url( and "@\69mport" is @import, which is why a
+// backslash is refused by default. Three uses are common in honest mail
+// and cannot spell any of those names, since none of the names contains
+// what they produce:
+//
+//   - a punctuation mark in a class name, as in ".sm\:block";
+//   - a character outside ASCII by its number, as in Word's
+//     "mso-level-text:\F0B7" or a quotation mark in "content";
+//   - a digit by its number, as in ".\32 xl".
+//
+// A url() with any backslash in it is still refused (cssURLRe).
+func plainEscapes(css string) bool {
+	for {
+		i := strings.IndexByte(css, '\\')
+		if i < 0 {
+			return true
+		}
+		css = css[i+1:]
+		if css == "" {
+			return false
+		}
+		// Up to six hexadecimal digits are a character's number.
+		n, value := 0, 0
+		for n < len(css) && n < 6 {
+			d := hexDigit(css[n])
+			if d < 0 {
+				break
+			}
+			value = value<<4 | d
+			n++
+		}
+		switch {
+		case n > 0:
+			if value < 0x80 && (value < '0' || value > '9') {
+				return false
+			}
+			css = css[n:]
+		case strings.IndexByte(`:/.[]%!()`, css[0]) >= 0:
+			css = css[1:]
+		default:
+			return false
+		}
+	}
+}
+
+func hexDigit(b byte) int {
+	switch {
+	case b >= '0' && b <= '9':
+		return int(b - '0')
+	case b >= 'a' && b <= 'f':
+		return int(b-'a') + 10
+	case b >= 'A' && b <= 'F':
+		return int(b-'A') + 10
+	}
+	return -1
+}
 
 // cssAddresses rewrites every url() in a piece of CSS, and reports false
 // when one of them is not written out plainly.
@@ -490,7 +700,7 @@ func (c *cleaner) declarations(style string) string {
 	var kept []string
 	for _, d := range splitDeclarations(style) {
 		d = strings.TrimSpace(d)
-		if d == "" || strings.ContainsAny(d, `\{}<>@`) || cssRefusedRe.MatchString(d) {
+		if d == "" || strings.ContainsAny(d, `{}<>@`) || !plainEscapes(d) || cssRefusedRe.MatchString(d) {
 			continue
 		}
 		d, ok := c.cssAddresses(d)
@@ -561,7 +771,7 @@ func (c *cleaner) styleBlock(n *html.Node) string {
 	sheet = cssImportRe.ReplaceAllString(sheet, " ")
 	sheet = cssFontFaceRe.ReplaceAllString(sheet, " ")
 
-	if strings.ContainsAny(sheet, `\<`) || cssRefusedRe.MatchString(sheet) {
+	if strings.Contains(sheet, "<") || !plainEscapes(sheet) || cssRefusedRe.MatchString(sheet) {
 		return ""
 	}
 	sheet, ok := c.cssAddresses(sheet)

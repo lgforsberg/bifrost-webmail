@@ -2,6 +2,7 @@ package sanitize
 
 import (
 	"net/url"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -235,11 +236,159 @@ func TestDraft(t *testing.T) {
 		}
 	}
 
-	// Nothing to report for a draft that loads nothing, or whose pictures
-	// are parts of the message (those travel as attachments).
-	for _, quiet := range []string{`<p>Hi <img src="data:image/png;base64,AAAA"></p>`, `<p><img src="cid:logo@x"></p>`} {
-		if _, dropped := Draft(quiet); dropped {
-			t.Errorf("Draft(%q) says it took a picture out", quiet)
+	// Nothing to report for a draft whose pictures are written into it.
+	if _, dropped := Draft(`<p>Hi <img src="data:image/png;base64,AAAA"></p>`); dropped {
+		t.Error("Draft says it took out a picture that it kept")
+	}
+	// A picture that is a part of the message leaves the text (the part
+	// stays attached), and that is said.
+	got, dropped = Draft(`<p>Hi</p><img src="cid:logo@x" alt="logo">`)
+	if !dropped || strings.Contains(got, "cid:") {
+		t.Errorf("Draft with a cid: picture: dropped=%v, %s", dropped, got)
+	}
+}
+
+// A small message cannot ask for a large page.
+func TestMessageSizeIsBounded(t *testing.T) {
+	// Formatting left open is copied into every paragraph after it by a
+	// browser's parsing rules: 240 elements times 40000 paragraphs.
+	var open strings.Builder
+	for i := 0; i < 240; i++ {
+		open.WriteString(`<b id="` + strconv.Itoa(i) + `">`)
+	}
+	in := "<p>" + open.String() + strings.Repeat("<p>x", 40000)
+	start := time.Now()
+	got := hidden(in).HTML
+	if len(got) > 4*len(in) {
+		t.Errorf("%d bytes in, %d bytes out", len(in), len(got))
+	}
+	if d := time.Since(start); d > 2*time.Second {
+		t.Errorf("took %v", d)
+	}
+	if !strings.Contains(got, "<p>x</p>") || !strings.Contains(got, "formatting could not be shown") {
+		t.Errorf("the text is not shown instead: %.200s", got)
+	}
+	if draft, _ := Draft(in); len(draft) > 4*len(in) || strings.Contains(draft, "could not be shown") {
+		t.Errorf("Draft: %d bytes out, or a notice in what would be sent", len(draft))
+	}
+
+	// Mismatched closing of formatting makes copies as well.
+	in = strings.Repeat("<b><i><u><p>x</b>", 30000)
+	if got := hidden(in).HTML; len(got) > 4*len(in) {
+		t.Errorf("mismatched closing: %d bytes in, %d bytes out", len(in), len(got))
+	}
+
+	// A picture of the message is written out where it is used, but not
+	// without end.
+	picture := "data:image/png;base64," + strings.Repeat("A", 2<<20)
+	inline := Options{Inline: func(string) string { return picture }}
+	in = strings.Repeat(`<img src="cid:a">`, 400) + `<style>` + strings.Repeat(`a{b:url(cid:a)}`, 200) + `</style>`
+	if got := Message(in, inline).HTML; len(got) > maxCarried+1<<20 {
+		t.Errorf("one picture used %d times made %d bytes", 600, len(got))
+	} else if strings.Count(got, picture) < 2 {
+		t.Error("a picture used twice is not shown twice")
+	}
+}
+
+// What a message is shown as when its HTML cannot be: its text.
+func TestTextOnly(t *testing.T) {
+	c := &cleaner{css: true}
+	got := c.textOnly(`<html><head><title>T</title><style>p{color:red}</style></head><body>` +
+		`<p>One &amp; <b>two</b></p><script>alert(1)</script><div>three<br>four <img src="https://tracker.example/a.gif"></div>` +
+		`<textarea>typed</textarea><a href="javascript:alert(1)">five</a></body></html>`)
+	for _, want := range []string{"<p>One &amp; two</p>", "<p>three</p>", "<p>four</p>", "<p>five</p>"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("%q is missing from %s", want, got)
+		}
+	}
+	for _, gone := range []string{"alert", "color:red", "tracker.example", "typed", "<b>", "<a", "<img", ">T<"} {
+		if strings.Contains(got, gone) {
+			t.Errorf("%q is in %s", gone, got)
+		}
+	}
+}
+
+// Styles that honest mail is written with survive.
+func TestMessageKeepsOrdinaryStyleSheets(t *testing.T) {
+	for name, tc := range map[string]struct{ in, want string }{
+		"Word's list definitions": {
+			`<style><!-- @font-face {font-family:Wingdings; panose-1:5 0 0 0 0 0 0 0 0 0;} p.MsoNormal{margin:0cm;font-size:11.0pt} @list l0:level1 {mso-level-text:\F0B7; mso-level-text:"%1\.";} --></style>`,
+			`p.MsoNormal{margin:0cm;font-size:11.0pt}`},
+		"a class name with a colon": {
+			`<style>@media (max-width:600px){.sm\:block{display:block!important} .\32 xl\:w-1\/2{width:50%}}</style>`,
+			`.sm\:block{display:block!important}`},
+		"a quotation mark by number": {
+			`<style>q:before{content:"\201C"} .a{color:red}</style>`, `.a{color:red}`},
+		"a web font with weights": {
+			`<style>@import url('https://fonts.googleapis.com/css2?family=Open+Sans:wght@400;700&display=swap');body{margin:0}.btn{color:red}@media (max-width:600px){.c{width:100%!important}}</style>`,
+			`<style> body{margin:0}.btn{color:red}@media (max-width:600px){.c{width:100%!important}}</style>`},
+		"a quoted import with a semicolon": {
+			`<style>@import 'https://fonts.example/a;b' screen ;.btn{color:red}</style>`, `<style> .btn{color:red}</style>`},
+		"smooth scrolling": {
+			`<style>html{scroll-behavior:smooth}.a{color:red}</style>`, `html{scroll-behavior:smooth}.a{color:red}`},
+	} {
+		got := hidden(tc.in).HTML
+		if !strings.Contains(got, tc.want) {
+			t.Errorf("%s: %q is missing from %q", name, tc.want, got)
+		}
+		for _, gone := range []string{"fonts.", "@import", "@font-face", "Wingdings"} {
+			if strings.Contains(got, gone) {
+				t.Errorf("%s: %q survived in %q", name, gone, got)
+			}
+		}
+	}
+	if got := hidden(`<p style="overscroll-behavior: none; color: red">x</p>`).HTML; got != `<p style="overscroll-behavior: none; color: red">x</p>` {
+		t.Errorf("overscroll-behavior: %s", got)
+	}
+}
+
+// A backslash that could be spelling a name is still refused, in every
+// place a name can be.
+func TestMessageRefusesSpelledOutNames(t *testing.T) {
+	for _, in := range []string{
+		`<style>a{background:\75rl(https://tracker.example/a.gif)}</style>`,
+		`<style>a{background:\000075rl(https://tracker.example/a.gif)}</style>`,
+		`<style>a{background:u\rl(https://tracker.example/a.gif)}</style>`,
+		`<style>a{background:\url(https://tracker.example/a.gif)}</style>`,
+		`<style>a{background:url(https://tracker.example/a\.gif)}</style>`,
+		`<style>a{background:url("https://tracker.example/\61.gif")}</style>`,
+		`<style>@\69mport "https://tracker.example/a.css";</style>`,
+		`<style>@im\port "https://tracker.example/a.css";</style>`,
+		`<style>a{background:image\-set("https://tracker.example/a.gif" 1x)}</style>`,
+		`<style>@font\-face{font-family:x;src:url(https://tracker.example/a.woff)}</style>`,
+		`<style>@import url(https://tracker.example/a;b.css) x"y;</style>`,
+		`<style>a{color:red}\</style>`,
+		`<p style="background:\75rl(https://tracker.example/a.gif)">x</p>`,
+		`<p style="background:u\52l(https://tracker.example/a.gif)">x</p>`,
+	} {
+		for _, r := range []Result{hidden(in), shown(in)} {
+			if strings.Contains(r.HTML, "tracker.example") && !strings.Contains(r.HTML, proxyPrefix) {
+				t.Errorf("%s\n  came out as %s", in, r.HTML)
+			}
+			if strings.Contains(r.HTML, `\`) && strings.Contains(r.HTML, "tracker") {
+				t.Errorf("%s\n  kept a spelled-out name: %s", in, r.HTML)
+			}
+		}
+	}
+	// What is left of these names nothing: an escaped bracket is part of
+	// a word and opens no function, and taking a rule out leaves a space
+	// where it was, so its neighbours cannot join up.
+	for in, want := range map[string]string{
+		`<style>a{background:image-set\("https://tracker.example/a.gif" 1x)}</style>`: `<style>a{background:image-set\("https://tracker.example/a.gif" 1x)}</style>`,
+		`<style>@im@import "x";port "https://tracker.example/a.css";</style>`:         `<style>@im port "https://tracker.example/a.css";</style>`,
+	} {
+		if got := shown(in).HTML; got != want {
+			t.Errorf("%s\n  came out as %s\n  want %s", in, got, want)
+		}
+	}
+
+	for in, want := range map[string]bool{
+		`.sm\:block`: true, `\F0B7`: true, `\201C`: true, `\32 xl`: true, `"%1\."`: true, `"\(%1\)"`: true,
+		`\75rl`: false, `\000075rl`: false, `\-`: false, `\u`: false, `\`: false, "\\\n": false, `\"`: false, `\9`: false, `\20`: false, `\41`: false,
+		`no escapes`: true, `\10FFFF\:`: true, `\:\75`: false,
+	} {
+		if got := plainEscapes(in); got != want {
+			t.Errorf("plainEscapes(%q) = %v, want %v", in, got, want)
 		}
 	}
 }
